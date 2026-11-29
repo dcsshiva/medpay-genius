@@ -95,7 +95,16 @@ export function shiftContext(staffMember, shifts) {
   list.forEach(s => { const o = overnightInfo(s); if (o) overnight[s.code] = o; });
   const nightShifts = list.filter(s => (toMin(s.start) !== null && toMin(s.start) >= EVENING_MIN) || overnight[s.code]).map(s => s.code);
   const own = list.find(s => staffMember && s.code === staffMember.shiftCode);
-  return { nightShifts, overnight, dayOnly: !!own && /general/i.test(own.name || '') };
+  return { nightShifts, overnight, dayOnly: !!own && /general/i.test(own.name || ''), ownNight: !!own && nightShifts.includes(own.code) };
+}
+/* a night shift is planned for this date: the Shift Planner says so, or nothing is planned and the Staff Master
+   shift is a night shift. Stricter than nightAllowed — used to re-read a "morning + evening" day as
+   last night's OUT + tonight's IN when nights run back to back (no lone evening punch starts the run). */
+function nightPlanned(opts, date) {
+  if (!opts.nightShifts) return false;
+  const planned = (opts.plan || {})[date];
+  if (planned) return planned !== PLANNED_OFF && opts.nightShifts.includes(planned);
+  return !!opts.ownNight;
 }
 function plannedOvernight(opts, date) {
   const planned = (opts.plan || {})[date];
@@ -110,7 +119,7 @@ function nightAllowed(opts, date) {
 }
 
 export function normalizePunches(records, opts = {}) {
-  const paired = pairPunches(records, (date) => nightAllowed(opts, date), (date) => plannedOvernight(opts, date));
+  const paired = pairPunches(records, (date) => nightAllowed(opts, date), (date) => plannedOvernight(opts, date), (date) => nightPlanned(opts, date));
   const history = opts.weeklyOffHistory || [];
   const plan = opts.plan || {};
   const hasPlan = Object.keys(plan).length > 0;
@@ -156,7 +165,7 @@ export function planFor(roster, empNo) {
   return out;
 }
 
-function pairPunches(records, nightOk = () => true, overnightOn = () => null) {
+function pairPunches(records, nightOk = () => true, overnightOn = () => null, nightOn = () => false) {
   const sorted = [...(records || [])].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const out = [];
   let openNight = null; // the output record of a night still waiting for its OUT
@@ -167,7 +176,7 @@ function pairPunches(records, nightOk = () => true, overnightOn = () => null) {
     // OUT equal to IN is one punch read twice (some exports repeat a lone punch as the OUT)
     const outM = toMin(rec.out) === inM ? null : toMin(rec.out);
     if (outM === null && rec.out !== undefined && inM !== null) { rec = { ...rec }; delete rec.out; }
-    const keepsStatus = rec.status === 'CL' || rec.status === 'AL' || rec.status === 'H';
+    const keepsStatus = rec.status === 'CL' || rec.status === 'AL' || rec.status === 'CO' || rec.status === 'H';
 
     // 2. this morning's punch closes last night's shift
     if (openNight && rec.date === nextDay(openNight.date) && inM !== null && inM <= closeBy
@@ -191,6 +200,18 @@ function pairPunches(records, nightOk = () => true, overnightOn = () => null) {
     if (openNight) {
       openNight.punchNote = 'Night shift from ' + openNight.in + ' (no OUT punch found next morning)';
       openNight = null;
+    }
+
+    // 2b. nights back to back with no lone evening punch to start the run (or the run began before the dates
+    //     loaded): a night is planned today and the day reads "morning punch – evening punch" — the morning punch
+    //     is the OUT of last night, the evening punch starts tonight.
+    if (inM !== null && outM !== null && inM <= MORNING_MAX_MIN && outM >= EVENING_MIN && !keepsStatus && nightOn(rec.date)) {
+      const night = { ...rec, status: 'P', in: rec.out, out: undefined, night: true,
+        punchNote: 'Night shift from ' + rec.out + ' (' + rec.in + ' was the OUT of the previous night)' };
+      out.push(night);
+      openNight = night;
+      closeBy = (overnightOn(rec.date) || {}).closeMin || MORNING_MAX_MIN;
+      continue;
     }
 
     // 1. a lone evening punch starts a night shift — unless a day shift is planned (see shiftContext):
@@ -241,7 +262,7 @@ export function normalizeAttendance(attendance, staff, roster, shifts) {
  * first: Present in either file wins (then leave, holiday, weekly off, absent), IN is the
  * earliest punch and OUT the latest across both. Re-importing the same file changes nothing.
  */
-const STATUS_RANK = { P: 5, CL: 4, AL: 4, H: 3, WO: 2, A: 1 };  // AL: approved leave set by the reporting manager
+const STATUS_RANK = { P: 5, CL: 4, AL: 4, CO: 4, H: 3, WO: 2, A: 1 };  // AL: approved leave set by the reporting manager
 export function mergeAttendanceRecord(existing, incoming) {
   if (!existing) existing = { date: incoming.date, status: incoming.status };
   const rank = (s) => STATUS_RANK[s] || 0;

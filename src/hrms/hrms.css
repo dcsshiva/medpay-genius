@@ -467,6 +467,7 @@
 .hrms-root .notif-actions{display:flex; gap:8px; flex-wrap:wrap;}
 /* approved leave set by the reporting manager (paid, no CL used) */
 .hrms-root .status-AL{background:var(--teal-tint); color:var(--teal-deep);}
+.hrms-root .status-CO{background:var(--teal-tint); color:var(--teal-deep);}
 
 /* help (English / Tamil) */
 .hrms-root .help-btn{font-weight:600; white-space:nowrap;}

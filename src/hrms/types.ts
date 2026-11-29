@@ -40,6 +40,8 @@ export interface HrData {
   PAYROLL: { run: any | null; payslips: Record<string, { summary: any; rows: any[] }> };
   /** staff suspended in Staff Master (active = false) — shown there with Reactivate */
   SUSPENDED_STAFF: any[];
+  /** comp-off days earned (hr_comp_off) */
+  COMP_OFF: any[];
 }
 
 /** One cycle in the month-on-month trend (null = not finalized / no data). */
@@ -103,6 +105,9 @@ export interface HrEnv {
   updateNotification(id: number, change: { read?: boolean; done?: boolean; by?: string }): Promise<void>;
   /** an attached file's contents (base64) */
   notificationFile(id: number, index: number): Promise<string>;
+  /** comp-off days earned: add (administrator / reporting manager) and remove */
+  addCompOff(rec: { empNo: string; earnedOn: string; kind: string; days: number; reason: string; expiresOn: string; createdBy: string }): Promise<any>;
+  removeCompOff(id: number): Promise<void>;
   /** running app version and when it was released (package.json, stamped at build time) */
   build: { version: string; releasedAt: string };
 }

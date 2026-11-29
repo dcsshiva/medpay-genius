@@ -253,6 +253,13 @@
       "when": 1789865845547,
       "tag": "0035_hr_notification_files",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1789865846547,
+      "tag": "0036_hr_half_day_and_comp_off",
+      "breakpoints": true
     }
   ]
 }

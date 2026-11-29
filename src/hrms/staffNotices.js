@@ -32,6 +32,8 @@ const TYPE = {
   Permission: ['permission', 'பர்மிஷன்'],
   AL: ['approved leave', 'அனுமதிக்கப்பட்ட விடுப்பு'],
   WO: ['week off', 'வார விடுமுறை'],
+  HD: ['half-day leave', 'அரை நாள் விடுப்பு'],
+  CO: ['comp-off', 'மாற்று விடுப்பு (Comp-off)'],
 };
 
 /** { en, ta, tone: 'ok' | 'bad' } — dateLabel is the formatted date ("Thu 19 Nov") */

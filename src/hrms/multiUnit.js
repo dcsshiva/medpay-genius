@@ -79,3 +79,14 @@ export function coverage(log, units, from, to) {
     return { unit, missing: ranges(all.filter(d => !covered.has(d))) };
   });
 }
+
+/**
+ * A row of another unit's device file that should not be saved: the staff member belongs to a different unit,
+ * is not marked multi-unit, and the row has no punch (the other device simply lists them as absent / off).
+ * Saving it marked them Absent until their own unit's file came in (G Keerthana, 24 Nov).
+ */
+export function skipOtherUnitBlank(row, staffMember, unitOfFile) {
+  if (!unitOfFile || !staffMember || staffMember.multiUnit) return false;
+  if (!staffMember.unitCode || staffMember.unitCode === unitOfFile) return false;
+  return !row.in && !row.out;
+}

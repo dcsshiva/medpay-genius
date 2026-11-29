@@ -94,14 +94,20 @@ const leaveFromRow = (r: any) => {
   if (r.revoked_on) l.revokedOn = r.revoked_on;
   if (r.revoke_reason) l.revokeReason = r.revoke_reason;
   if (r.prev_attendance) l.prevAttendance = r.prev_attendance;
+  if (r.half) l.half = r.half;
   return l;
 };
+const compOffFromRow = (r: any) => ({
+  id: Number(r.id), empNo: r.emp_no, earnedOn: r.earned_on, kind: r.kind, days: num(r.days, 1), reason: r.reason || '',
+  expiresOn: r.expires_on, createdBy: r.created_by || '', createdAt: r.created_at,
+});
 const leaveToRow = (l: any) => ({
   emp_no: l.empNo, type: l.type, applied_on: nz(l.appliedOn), date: l.date, hours: l.hours ?? null, reason: l.reason || '',
   status: l.status, reporting_manager: l.reportingManager || '', alt_emp_no: l.altEmpNo || '',
   decided_by: nz(l.decidedBy), decided_on: nz(l.decidedOn),
   revoked_by: nz(l.revokedBy), revoked_on: nz(l.revokedOn), revoke_reason: nz(l.revokeReason),
   prev_attendance: l.prevAttendance ?? null,
+  half: l.half || null,
 });
 const shiftFromRow = (r: any) => ({
   code: r.code, letter: r.letter, name: r.name, start: time(r.start_time), end: time(r.end_time),
@@ -207,6 +213,7 @@ export function createStore() {
     HOLIDAYS: [], TASK_TEMPLATES: [], ROSTER: {},
     PAYROLL: { run: null, payslips: {} },
     SUSPENDED_STAFF: [],
+    COMP_OFF: [],
   };
   const snapshot: Record<string, Map<string, string>> = {};
   let who: HrWho | null = null;
@@ -235,7 +242,7 @@ export function createStore() {
 
   function clear() {
     who = null;
-    replaceArray(data.STAFF, []); replaceObject(data.ATTENDANCE, {}); replaceArray(data.TASKS, []); replaceArray(data.LEAVES, []);
+    replaceArray(data.STAFF, []); replaceObject(data.ATTENDANCE, {}); replaceArray(data.TASKS, []); replaceArray(data.LEAVES, []); replaceArray(data.COMP_OFF, []);
     replaceArray(data.UNITS, []); replaceArray(data.DEPARTMENTS, []); replaceArray(data.DESIGNATIONS, []);
     replaceArray(data.SHIFT_MASTER, []); replaceArray(data.HOLIDAYS, []); replaceArray(data.TASK_TEMPLATES, []);
     replaceObject(data.ROSTER, {}); replaceObject(data.PAYROLL_SETTINGS, JSON.parse(JSON.stringify(DEFAULT_PAYROLL_SETTINGS)));
@@ -410,6 +417,7 @@ export function createStore() {
       fetchAll(() => db.from('hr_tasks').select('*').order('id')),
       fetchLeaves(leavesFrom),
     ]);
+    await loadCompOff();
     if (!fresh.settings && !useCached(cache, versions, 'settings')) await loadSettings(); // normally loaded already (pay-cycle start day)
 
     let staffRows: any[];
@@ -445,6 +453,28 @@ export function createStore() {
     takeSnapshot();
     saveCache();
     await loadCycleRows(cycle);
+  }
+
+  /** comp-off days earned (RLS: administrators all, managers their staff, staff their own); expired ones older than a year are not needed */
+  async function loadCompOff() {
+    const since = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10);
+    const rows = await fetchAll(() => db.from('hr_comp_off').select('*').gte('expires_on', since).order('earned_on')).catch(() => []);
+    replaceArray(data.COMP_OFF, rows.map(compOffFromRow));
+  }
+  async function addCompOff(rec: { empNo: string; earnedOn: string; kind: string; days: number; reason: string; expiresOn: string; createdBy: string }) {
+    const { data: row, error } = await db.from('hr_comp_off').insert({
+      emp_no: rec.empNo, earned_on: rec.earnedOn, kind: rec.kind, days: rec.days, reason: rec.reason || '',
+      expires_on: rec.expiresOn, created_by: rec.createdBy || null,
+    }).select('*').single();
+    if (error) throw new Error(/hr_comp_off_once/.test(error.message) ? 'Comp-off was already given for that day.' : error.message);
+    const c = compOffFromRow(row);
+    data.COMP_OFF.push(c);
+    return c;
+  }
+  async function removeCompOff(id: number) {
+    const { error } = await db.from('hr_comp_off').delete().eq('id', id);
+    if (error) throw error;
+    replaceArray(data.COMP_OFF, data.COMP_OFF.filter((c: any) => c.id !== id));
   }
 
   function fetchLeaves(from: string, before?: string) {
@@ -490,6 +520,7 @@ export function createStore() {
     replaceArray(data.TASKS, tasks.map(taskFromRow));
     replaceArray(data.LEAVES, leaves.map(leaveFromRow));
     takeSnapshot(['tasks', 'leaves']);
+    await loadCompOff();
     await loadWeeklyOffChanges();
     await loadCycleRows(cycle);
     return true;
@@ -760,7 +791,7 @@ export function createStore() {
 
   return {
     data, clear, prepare, loadAll, loadCycleRows, loadSettings, refreshLive, sync, tempId, hasPendingChanges,
-    finalizeCycle, reopenCycle, loadTrends, rosterMeta, applyRosterPlan, setAttendanceDay, cycleFinalized, logImport, importLog, setWeeklyOff, removeWeeklyOff, loadNotifications, updateNotification, notificationFile, get who() { return who; },
+    finalizeCycle, reopenCycle, loadTrends, rosterMeta, applyRosterPlan, setAttendanceDay, cycleFinalized, logImport, importLog, setWeeklyOff, removeWeeklyOff, loadNotifications, updateNotification, notificationFile, addCompOff, removeCompOff, get who() { return who; },
   };
 }
 

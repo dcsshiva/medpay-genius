@@ -3824,6 +3824,275 @@ rep("""    modalRoot.querySelectorAll('[data-notif-done]').forEach(b=> b.onclick
     });
     modalRoot.querySelectorAll('[data-notif-done]').forEach(b=> b.onclick = ()=> mark(b.dataset.notifDone, true));""")
 
+# ── 70. permission: an approved permission counts in full against the monthly hours (coming late or leaving
+#        early); it covers lateness, and what is left after it gets the shift's grace before it is a late day. ──
+rep2("""        extraLateUsed[shift.code] = extraLateUsed[shift.code] || 0;
+
+        if(late === 0){""", """        extraLateUsed[shift.code] = extraLateUsed[shift.code] || 0;
+        const approvedToday = approvedPermMin[rec.date] || 0;
+        const permToday = approvedToday ? Math.min(approvedToday, permissionRemaining) : 0;
+        if(permToday){ permissionRemaining -= permToday; row.permUsed = permToday; }
+
+        if(late === 0){""")
+rep2("""          const approvedToday = approvedPermMin[rec.date] || 0;
+          const fromPerm = permissionCover(late, approvedToday, permissionRemaining);
+          permissionRemaining -= fromPerm;
+          row.permUsed = fromPerm;
+          const uncovered = late - fromPerm;
+
+          if(uncovered > 0){""", """          const fromPerm = Math.min(late, permToday);
+          const uncovered = late - fromPerm;
+
+          if(uncovered > (fromPerm > 0 ? grace : 0)){""")
+rep2("""          } else {
+            row.note = late+'m late - covered by approved permission ('+fmtMin(approvedToday)+')';
+          }
+        }
+""", """          } else {
+            row.note = late+'m late - covered by approved permission ('+fmtMin(approvedToday)+')';
+          }
+        }
+        if(permToday && !/permission/.test(row.note)) row.note += ' · approved permission '+fmtMin(permToday)+' counted';
+""")
+
+# ── 71. a unit's device file does not mark staff of another unit absent (no punch, not multi-unit) —
+#        skipOtherUnitBlank (multiUnit.js). ──
+rep2("""  async function commitAttendanceImport(records){
+    let added=0, updated=0;""", """  async function commitAttendanceImport(records){
+    let added=0, updated=0;
+    {
+      const unitOfFile = fileUnit(records.map(r=>r.empNo), new Map(STAFF.map(s=>[s.empNo, s]))).unit;
+      const kept = records.filter(r=> !skipOtherUnitBlank(r, findStaff(r.empNo), unitOfFile));
+      if(kept.length && kept.length < records.length) records = kept;
+    }""")
+
+# ── 72. (28 Nov list) "Hours worked" is not a separate box on the staff overview / phone summary — the Hours column
+#        and each day's hours are enough; the OT column is not shown in the attendance table (OT pay unchanged). ──
+rep2("""      stat('Hours worked', fmtHours(summary.workedMin || 0))+
+""", "")
+rep2("""      '<span><b>'+fmtHours(result.summary.workedMin || 0)+'</b> worked</span>'+
+""", "")
+rep2("""        '<td class="mono">'+ot+'</td>'+
+        (hideSal ? '' :""", """        (hideSal ? '' :""")
+rep2("""<th>Hours</th><th>Late</th><th>Permission</th><th>OT</th>'+(hideSal""", """<th>Hours</th><th>Late</th><th>Permission</th>'+(hideSal""")
+
+# ── 73. alternative employee: colleagues of the same department first (same unit), a search box, and
+#        "All departments" when nobody in the department can cover. ──
+rep2("""        '<div class="form-row"><label>Alternative employee covering your work (required, same unit)</label><select id="lvAlt">'+
+          '<option value="">Select a colleague…</option>'+
+          (sameUnitStaff.length ? sameUnitStaff.map(s=>'<option value="'+s.empNo+'">'+s.name+' ('+s.empNo+')</option>').join('') : '')+
+        '</select></div>'+""", """        '<div class="form-row"><label>Alternative employee covering your work (required, same unit)</label>'+
+          '<input id="lvAltSearch" type="search" placeholder="Search name or Staff Code…" autocomplete="off" style="margin-bottom:6px;">'+
+          '<select id="lvAltAll" style="margin-bottom:6px;"><option value="dept">Show: my department</option><option value="all">Show: all departments</option></select>'+
+          '<select id="lvAlt"></select></div>'+""")
+rep2("""    document.getElementById('lvType').onchange = (e)=> document.getElementById('lvHoursRow').style.display = e.target.value==='Permission' ? 'block' : 'none';""",
+"""    document.getElementById('lvType').onchange = (e)=> document.getElementById('lvHoursRow').style.display = e.target.value==='Permission' ? 'block' : 'none';
+    {
+      const sameDept = sameUnitStaff.filter(s=> s.department && s.department===emp.department);
+      const altAll = document.getElementById('lvAltAll');
+      if(!sameDept.length) altAll.value = 'all';
+      const drawAlt = ()=>{
+        const sel = document.getElementById('lvAlt'), cur = sel.value;
+        const q = document.getElementById('lvAltSearch').value.trim().toLowerCase();
+        const pool = (altAll.value==='all' ? sameUnitStaff : sameDept).filter(s=> !q || String(s.name).toLowerCase().includes(q) || String(s.empNo).includes(q))
+          .slice().sort((a,b)=> String(a.name).localeCompare(String(b.name)));
+        sel.innerHTML = '<option value="">'+(pool.length ? 'Select a colleague… ('+pool.length+')' : 'No match — try another name or show all departments')+'</option>'+
+          pool.map(s=>'<option value="'+escapeAttr(s.empNo)+'"'+(s.empNo===cur?' selected':'')+'>'+escapeHTML(s.name)+' ('+escapeHTML(s.empNo)+')'+(altAll.value==='all' && s.department!==emp.department ? ' · '+escapeHTML(deptName(s.department)) : '')+'</option>').join('');
+        if(pool.length===1) sel.value = pool[0].empNo;
+      };
+      document.getElementById('lvAltSearch').oninput = drawAlt;
+      altAll.onchange = drawAlt;
+      drawAlt();
+    }""")
+
+# ── 74. half-day leave (General Shift staff: type HD, first / second half — ½ CL, lateness from mid-shift for the
+#        first half) and comp-off leave (type CO: the day becomes 'CO', paid, CL not used; uses comp-off days
+#        from hr_comp_off). Rules: leaveExtras.js. ──
+rep2("""  let TASK_TEMPLATES = env.data.TASK_TEMPLATES;""", """  let TASK_TEMPLATES = env.data.TASK_TEMPLATES;
+  const COMP_OFF = env.data.COMP_OFF || [];
+  /* comp-off days available to a staff member today (oldest credit first; pending requests hold a day) */
+  function compOffFor(empNo){
+    return compOffBalance(COMP_OFF.filter(c=>c.empNo===empNo), LEAVES.filter(l=>l.empNo===empNo && l.type===COMP_OFF_TYPE), todayISO());
+  }""")
+rep2("""  function leaveTypeLabel(t){ return t===APPROVED_LEAVE ? 'Approved leave' : t===MANAGER_WO ? 'Week off' : t; }""",
+     """  function leaveTypeLabel(t, l){ return t===APPROVED_LEAVE ? 'Approved leave' : t===MANAGER_WO ? 'Week off' : t===HALF_DAY ? 'Half-day leave'+(l && l.half ? ' ('+halfLabel(l.half)+')' : '') : t===COMP_OFF_TYPE ? 'Comp-off' : t; }""")
+rep("leaveTypeLabel(l.type)", "leaveTypeLabel(l.type, l)", 8)
+rep2("""    const label = {P:'Present', CL:'CL', AL:'Approved leave', A:'Absent',""", """    const label = {P:'Present', CL:'CL', AL:'Approved leave', CO:'Comp-off', A:'Absent',""")
+# computeCycle
+rep2("""    const extraLateUsed = {}; // per shift code, this cycle""", """    const extraLateUsed = {}; // per shift code, this cycle
+    const halfDays = {}; // approved half-day leave: date → 'first' | 'second'
+    LEAVES.forEach(l=>{ if(l.empNo===empNo && l.type===HALF_DAY && l.status==='Approved') halfDays[l.date] = l.half || 'second'; });
+    const doubleAsCompOff = new Set(COMP_OFF.filter(c=>c.empNo===empNo && c.kind==='double').map(c=>c.earnedOn));
+    const holidayCompOff = new Set(COMP_OFF.filter(c=>c.empNo===empNo && c.kind==='holiday').map(c=>c.earnedOn));""")
+rep2("""      if(isHoliday(rec.date)){
+        row.status = 'H';
+        row.note = 'Declared holiday - no impact regardless of punch';""", """      if(isHoliday(rec.date)){
+        row.status = 'H';
+        row.note = 'Declared holiday - no impact regardless of punch';
+        if(rec.in || rec.out){ row.holidayWorked = true; row.note += ' · worked on the holiday'+(holidayCompOff.has(rec.date) ? ' — comp-off given' : ' — comp-off can be given'); }""")
+rep2("""      } else if(rec.status==='AL'){""", """      } else if(rec.status==='CO'){
+        row.note='Comp-off - paid, CL not used';
+      } else if(rec.status==='AL'){""")
+rep2("""        if(clRemaining>0){ clRemaining--; row.note='Unplanned absence - auto-covered by CL'; }
+        else { row.deduction=perDay; totalDeduction+=perDay; row.note='Unplanned absence - loss of pay'; }""",
+"""        if(clRemaining>=1){ clRemaining--; row.note='Unplanned absence - auto-covered by CL'; }
+        else if(clRemaining>0){ clRemaining=0; row.deduction=perDay/2; totalDeduction+=perDay/2; row.note='Unplanned absence - ½ CL left used, ½ day loss of pay'; }
+        else { row.deduction=perDay; totalDeduction+=perDay; row.note='Unplanned absence - loss of pay'; }
+        if(halfDays[rec.date]) row.note += ' (half-day leave was approved, but there is no punch)';""")
+rep2("""        if(clRemaining>0){ clRemaining--; row.note='Casual leave (paid)'; }""",
+     """        if(clRemaining>=1){ clRemaining--; row.note='Casual leave (paid)'; }""")
+rep2("""        const shift = effectiveShift(empNo, rec.date, inMin);""", """        // a half-day leave keeps the Staff Master (General) shift — a mid-day IN must not pick another shift
+        const hdOwn = halfDays[rec.date] ? shiftByCode((findStaff(empNo) || {}).shiftCode) : null;
+        const shift = (hdOwn && !shiftByCode(ROSTER[rosterKey(empNo, rec.date)])) ? hdOwn : effectiveShift(empNo, rec.date, inMin);""")
+rep2("""        const late = Math.max(0, inMin - shiftStartMin(shift));""", """        const hd = halfDays[rec.date];
+        const late = Math.max(0, inMin - (hd ? halfDayStartMin(shift, hd) : shiftStartMin(shift)));""")
+rep2("""        const xd = extraDaysFor(shift);
+        if(xd > 0){""", """        if(hd){
+          row.halfDay = hd;
+          if(clRemaining>=0.5){ clRemaining-=0.5; row.note += ' · half-day leave ('+halfLabel(hd)+') — ½ CL'; }
+          else { row.deduction += perDay/2; totalDeduction += perDay/2; row.note += ' · half-day leave ('+halfLabel(hd)+') — no CL left, ½ day loss of pay'; }
+        }
+        const xd = doubleAsCompOff.has(rec.date) ? 0 : extraDaysFor(shift);
+        if(extraDaysFor(shift) > 0 && !xd) row.note += ' · double shift ('+shift.name+') taken as comp-off — no extra pay';
+        if(xd > 0){""")
+rep2("""      alDays: rows.filter(r=>r.status==='AL').length,""", """      alDays: rows.filter(r=>r.status==='AL').length,
+      coDays: rows.filter(r=>r.status==='CO').length,
+      halfDays: rows.filter(r=>r.halfDay).length,""")
+# approve / apply to attendance / withdraw
+rep2("""      if(l.type==='CL'){
+        // keep the day as it is now, so a later withdrawal can put it back""", """      if(l.type==='CL' || l.type===COMP_OFF_TYPE){
+        // keep the day as it is now, so a later withdrawal can put it back""")
+rep2("""    if(l.type!=='CL' && l.type!==APPROVED_LEAVE) return;""", """    if(l.type!=='CL' && l.type!==APPROVED_LEAVE && l.type!==COMP_OFF_TYPE) return;""")
+rep2("""    const what = l.type===MANAGER_WO ? 'Week off' : l.type===APPROVED_LEAVE ? 'Approved leave' : l.type==='CL' ? 'Casual Leave' : 'Permission'+(l.hours ? ' ('+l.hours+'h)' : '');""",
+     """    const what = l.type==='CL' ? 'Casual Leave' : leaveTypeLabel(l.type, l)+(l.type==='Permission' && l.hours ? ' ('+l.hours+'h)' : '');""")
+rep2("""    const effect = l.type===MANAGER_WO ?""", """    const effect = l.type===HALF_DAY ? 'The day counts as a full working day again (no ½ CL); lateness is counted from the shift start.'
+      : l.type===COMP_OFF_TYPE ? 'That day goes back to how it was before the comp-off was approved, and the comp-off day is free again.'
+      : l.type===MANAGER_WO ?""")
+rep2("""    if(l.type==='CL' || l.type===APPROVED_LEAVE){
+      let current = (ATTENDANCE[l.empNo] || {records:[]}).records.find(r=>r.date===l.date) || null;""", """    if(l.type==='CL' || l.type===APPROVED_LEAVE || l.type===COMP_OFF_TYPE){
+      let current = (ATTENDANCE[l.empNo] || {records:[]}).records.find(r=>r.date===l.date) || null;""")
+# apply form
+rep2("""      '<div class="modal-head"><h3 style="font-size:15px;">Apply for CL / Permission</h3><button class="closebtn" id="modalClose">✕</button></div>'+
+      '<div class="modal-body">'+
+        '<div class="form-row"><label>Type</label><select id="lvType"><option value="CL">Casual Leave</option><option value="Permission">Permission (hours)</option></select></div>'+
+        '<div class="form-row" id="lvHoursRow" style="display:none;"><label>Hours</label><input id="lvHours" type="number" min="1" max="4" value="2"></div>'+""",
+"""      '<div class="modal-head"><h3 style="font-size:15px;">Apply for leave / permission</h3><button class="closebtn" id="modalClose">✕</button></div>'+
+      '<div class="modal-body">'+
+        '<div class="form-row"><label>Type</label><select id="lvType"><option value="CL">Casual Leave</option><option value="Permission">Permission (hours)</option>'+
+          (canHalf ? '<option value="'+HALF_DAY+'">Half-day leave</option>' : '')+
+          (coBal.available>=1 ? '<option value="'+COMP_OFF_TYPE+'">Comp-off ('+fmtDays(coBal.available)+' day'+(coBal.available===1?'':'s')+' available)</option>' : '')+
+        '</select></div>'+
+        '<div class="form-row" id="lvHoursRow" style="display:none;"><label>Hours</label><input id="lvHours" type="number" min="1" max="4" value="2"></div>'+
+        '<div class="form-row" id="lvHalfRow" style="display:none;"><label>Which half</label><select id="lvHalf"><option value="first">First half (come in at mid-shift)</option><option value="second">Second half (leave at mid-shift)</option></select></div>'+""")
+rep2("""    const sameUnitStaff = STAFF.filter(s=>s.unitCode===emp.unitCode && s.empNo!==empNo);""", """    const sameUnitStaff = STAFF.filter(s=>s.unitCode===emp.unitCode && s.empNo!==empNo);
+    const canHalf = halfDayAllowed(shiftByCode(emp.shiftCode));
+    const coBal = compOffFor(empNo);""")
+rep2("""    document.getElementById('lvType').onchange = (e)=> document.getElementById('lvHoursRow').style.display = e.target.value==='Permission' ? 'block' : 'none';""",
+     """    document.getElementById('lvType').onchange = (e)=>{
+      document.getElementById('lvHoursRow').style.display = e.target.value==='Permission' ? 'block' : 'none';
+      document.getElementById('lvHalfRow').style.display = e.target.value===HALF_DAY ? 'block' : 'none';
+    };""")
+rep2("""      if(type==='Permission') rec.hours = parseInt(document.getElementById('lvHours').value)||1;""", """      if(type==='Permission') rec.hours = parseInt(document.getElementById('lvHours').value)||1;
+      if(type===HALF_DAY) rec.half = document.getElementById('lvHalf').value;
+      if(type===COMP_OFF_TYPE && compOffFor(empNo).available < 1){ err.textContent = 'No comp-off day available.'; return; }""")
+# staff leave page
+rep2("""          stat('Permission remaining', fmtMin(result.summary.permissionRemaining)+' / '+fmtMin(result.summary.monthlyPermissionMin), 'teal')+
+        '</div>'+""", """          stat('Permission remaining', fmtMin(result.summary.permissionRemaining)+' / '+fmtMin(result.summary.monthlyPermissionMin), 'teal')+
+          (()=>{ const b = compOffFor(currentStaff); return (b.available || COMP_OFF.some(c=>c.empNo===currentStaff)) ? stat('Comp-off available', fmtDays(b.available)+' day'+(b.available===1?'':'s'), 'teal') : ''; })()+
+        '</div>'+
+        (()=>{ const b = compOffFor(currentStaff); return b.expiringSoon.length ? '<div class="hint" style="margin:-4px 0 10px;">Comp-off expiring soon: '+b.expiringSoon.map(c=>fmtDays(c.left)+' day by '+fmtDate(c.expiresOn)).join(', ')+'.</div>' : ''; })()+""")
+rep2("""<button class="btn sm" id="newLeaveBtn">+ Apply for CL / Permission</button>""", """<button class="btn sm" id="newLeaveBtn">+ Apply for leave / permission</button>""")
+
+# ── 75. Comp-off dialog (Leave & Permission → Comp-off): days of this pay cycle that can earn comp-off (a planned
+#        double shift — instead of its extra pay — or work on a declared holiday), a grant for anything else
+#        (e.g. pending leave), and each person's comp-off days with expiry; unused days can be removed. ──
+rep2("""      '<button class="btn sm" id="alAddBtn" title="Turn an absence of your staff into approved leave (paid, does not use CL) or a week off">+ Approved leave / week off for an absence</button>'+""",
+     """      '<button class="btn sm" id="alAddBtn" title="Turn an absence of your staff into approved leave (paid, does not use CL) or a week off">+ Approved leave / week off for an absence</button>'+
+      '<button class="btn sm" id="coBtn" title="Give comp-off for a double shift, work on a holiday or pending leave; see each person\\'s comp-off days">Comp-off</button>'+""")
+rep2("""    document.getElementById('alAddBtn').onclick = ()=> openApprovedLeaveDialog(scopedIds);""",
+     """    document.getElementById('alAddBtn').onclick = ()=> openApprovedLeaveDialog(scopedIds);
+    document.getElementById('coBtn').onclick = ()=> openCompOffDialog(scopedIds);""")
+rep2("""  function applyApprovedLeaveToAttendance(l){""", """  function openCompOffDialog(scopedIds){
+    const modalRoot = document.getElementById('modalRoot');
+    const people = [...scopedIds].map(id=>findStaff(id)).filter(Boolean).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+    const by = currentAdminAccount ? currentAdminAccount.name : '';
+    const kindLabel = {double:'Double shift', holiday:'Worked on a holiday', grant:'Given by HR'};
+    const draw = (msg, isErr)=>{
+      const cand = [];
+      people.forEach(s=>{
+        const r = computeCycle(s.empNo);
+        if(!r || r.frozen) return;
+        r.rows.forEach(row=>{
+          const given = COMP_OFF.some(c=>c.empNo===s.empNo && c.earnedOn===row.date && c.kind!=='grant');
+          if(given) return;
+          if(row.extraDays>0) cand.push({s, date: row.date, kind:'double', what:'Double shift'+(row.shift ? ' ('+row.shift.name+')' : '')+' — comp-off instead of the extra day\\'s pay'});
+          else if(row.holidayWorked) cand.push({s, date: row.date, kind:'holiday', what:'Worked on a holiday'});
+        });
+      });
+      const withDays = people.filter(s=> COMP_OFF.some(c=>c.empNo===s.empNo) || LEAVES.some(l=>l.empNo===s.empNo && l.type===COMP_OFF_TYPE));
+      modalRoot.innerHTML = ''+
+      '<div class="modal-back" id="modalBack"><div class="modal" style="max-width:820px;">'+
+        '<div class="modal-head"><h3 style="font-size:15px;">Comp-off</h3><button class="closebtn" id="modalClose">✕</button></div>'+
+        '<div class="modal-body">'+
+          (msg ? '<div class="'+(isErr?'error-text':'ns-bulk-panel')+'" style="margin-bottom:10px;">'+escapeHTML(msg)+'</div>' : '')+
+          '<div class="hint" style="margin-bottom:10px;">A comp-off day is valid for '+COMP_OFF_VALID+' days. Staff use it with Apply → Comp-off; the day is paid and does not use CL. A double shift given as comp-off is not paid as an extra day.</div>'+
+          '<div class="section-title">Can earn comp-off this pay cycle ('+cand.length+')</div>'+
+          (cand.length ? '<div class="tbl-scroll" style="max-height:240px;"><table class="narrow"><thead><tr><th>Staff</th><th>Date</th><th>Why</th><th></th></tr></thead><tbody>'+
+            cand.map((c,i)=>'<tr><td>'+escapeHTML(c.s.name)+' <span class="mono hint" style="margin:0;">'+escapeHTML(c.s.empNo)+'</span></td><td class="mono">'+fmtDate(c.date)+'</td><td>'+escapeHTML(c.what)+'</td>'+
+              '<td><button class="btn sm" data-co-give="'+i+'">Give comp-off</button></td></tr>').join('')+'</tbody></table></div>'
+            : '<div class="note">No planned double shifts or holiday work without comp-off in this pay cycle.</div>')+
+          '<div class="section-title" style="margin-top:14px;">Give comp-off (e.g. pending leave)</div>'+
+          '<div class="form-grid">'+
+            '<div class="form-row"><label>Staff</label><select id="coStaff"><option value="">Select…</option>'+people.map(s=>'<option value="'+escapeAttr(s.empNo)+'">'+escapeHTML(s.name)+' ('+escapeHTML(s.empNo)+')</option>').join('')+'</select></div>'+
+            '<div class="form-row"><label>Days</label><select id="coDays"><option value="1">1</option><option value="0.5">½</option><option value="2">2</option><option value="3">3</option></select></div>'+
+            '<div class="form-row"><label>Earned on</label><input id="coDate" type="date" value="'+todayISO()+'" max="'+todayISO()+'"></div>'+
+            '<div class="form-row"><label>Reason</label><input id="coReason" value="Pending leave"></div>'+
+          '</div>'+
+          '<button class="btn sm" id="coGrant">Give comp-off</button>'+
+          '<div class="section-title" style="margin-top:14px;">Comp-off days</div>'+
+          (withDays.length ? '<div class="tbl-scroll" style="max-height:260px;"><table class="narrow"><thead><tr><th>Staff</th><th>Available</th><th>Earned</th><th>Why</th><th>Days</th><th>Left</th><th>Expires</th><th></th></tr></thead><tbody>'+
+            withDays.map(s=>{
+              const b = compOffFor(s.empNo);
+              const cs = b.credits.length ? b.credits : [null];
+              return cs.map((c,j)=>'<tr>'+
+                (j===0 ? '<td rowspan="'+cs.length+'">'+escapeHTML(s.name)+'</td><td rowspan="'+cs.length+'" class="mono"><b>'+fmtDays(b.available)+'</b>'+(b.unmatched.length ? ' <span class="late-flag">'+b.unmatched.length+' request(s) without a day</span>' : '')+'</td>' : '')+
+                (c ? '<td class="mono">'+fmtDate(c.earnedOn)+'</td><td>'+escapeHTML(kindLabel[c.kind]||c.kind)+(c.reason && c.reason!==kindLabel[c.kind] ? ' <span class="hint" style="margin:0;">'+escapeHTML(c.reason)+'</span>' : '')+'</td>'+
+                  '<td class="mono">'+fmtDays(c.days)+'</td><td class="mono">'+fmtDays(c.left)+'</td><td class="mono'+(c.expiresOn<todayISO()?' late-flag':'')+'">'+fmtDate(c.expiresOn)+'</td>'+
+                  '<td>'+(c.left===c.days ? '<button class="iconbtn danger" data-co-remove="'+c.id+'">Remove</button>' : '')+'</td>'
+                : '<td colspan="6" class="note">No comp-off days.</td>')+
+              '</tr>').join('');
+            }).join('')+'</tbody></table></div>' : '<div class="note">No comp-off days yet.</div>')+
+        '</div>'+
+      '</div></div>';
+      const close = ()=>{ modalRoot.innerHTML=''; renderAdminLeave(); };
+      document.getElementById('modalClose').onclick = close;
+      document.getElementById('modalBack').addEventListener('click', e=>{ if(e.target.id==='modalBack') close(); });
+      const save = async (rec, btn)=>{
+        if(btn) btn.disabled = true;
+        try{ await env.addCompOff(Object.assign({createdBy: by, expiresOn: compOffExpiry(rec.earnedOn)}, rec)); draw('Comp-off given: '+fmtDays(rec.days)+' day for '+(findStaff(rec.empNo)||{}).name+'.'); }
+        catch(e){ draw('Could not save: '+((e && e.message) || e), true); }
+      };
+      modalRoot.querySelectorAll('[data-co-give]').forEach(b=> b.onclick = ()=>{
+        const c = cand[Number(b.dataset.coGive)];
+        if(c) save({empNo: c.s.empNo, earnedOn: c.date, kind: c.kind, days: 1, reason: c.kind==='double' ? 'Double shift' : 'Worked on a holiday'}, b);
+      });
+      document.getElementById('coGrant').onclick = (ev)=>{
+        const empNo = document.getElementById('coStaff').value, date = document.getElementById('coDate').value;
+        if(!empNo){ draw('Select the staff member.', true); return; }
+        if(!date){ draw('Enter the date it was earned.', true); return; }
+        save({empNo, earnedOn: date, kind: 'grant', days: parseFloat(document.getElementById('coDays').value)||1, reason: document.getElementById('coReason').value.trim() || 'Given by HR'}, ev.target);
+      };
+      modalRoot.querySelectorAll('[data-co-remove]').forEach(b=> b.onclick = async ()=>{
+        if(!confirm('Remove this comp-off day?')) return;
+        b.disabled = true;
+        try{ await env.removeCompOff(Number(b.dataset.coRemove)); draw('Comp-off day removed.'); }
+        catch(e){ draw('Could not remove: '+((e && e.message) || e), true); }
+      });
+    };
+    draw();
+  }
+  function applyApprovedLeaveToAttendance(l){""")
+
 module = '''// @ts-nocheck
 /* ============================================================================
  * WestMed Payroll System — screens and payroll logic.
@@ -3847,9 +4116,10 @@ import { upcomingDays } from './staffToday.js';
 import { minutesWorked, fmtHours } from './workHours.js';
 import { MANAGERS, shiftAllowed, shiftsForStaff, departmentsLabel } from './shiftScope.js';
 import { lateRule, addLateDay, lateDayNote, extraDaysFor, fmtDays } from './lateRule.js';
+import { HALF_DAY, COMP_OFF as COMP_OFF_TYPE, COMP_OFF_VALID_DAYS as COMP_OFF_VALID, halfDayAllowed, halfDayStartMin, halfLabel, compOffExpiry, compOffBalance } from './leaveExtras.js';
 import { translateText } from './staffTamil.js';
 import { leaveUpdates, markSeen, updateText } from './staffNotices.js';
-import { fileUnit, multiUnitGaps, coverage, ranges } from './multiUnit.js';
+import { fileUnit, multiUnitGaps, coverage, ranges, skipOtherUnitBlank } from './multiUnit.js';
 import { parsePunchMonitor, looksLikeName } from './punchMonitor.js';
 import { earningsLines, pfBase, cycleAdjustments, statutory, buildPayslip } from './payslip.js';
 const LETTERHEAD_URL = '/payslip/westmed-letterhead.png';

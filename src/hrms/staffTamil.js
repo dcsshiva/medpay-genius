@@ -41,6 +41,12 @@ export const TA = {
   // leave tab and form
   'My requests': 'என் கோரிக்கைகள்', '+ Apply for CL / Permission': '+ CL / அனுமதிக்கு விண்ணப்பி', 'Apply for CL / Permission': 'CL / அனுமதிக்கு விண்ணப்பி',
   'Company holidays this cycle': 'இந்த சைக்கிளின் நிறுவன விடுமுறைகள்', 'No requests yet.': 'கோரிக்கைகள் எதுவும் இல்லை.',
+  '+ Apply for leave / permission': '+ விடுப்பு / அனுமதிக்கு விண்ணப்பி', 'Apply for leave / permission': 'விடுப்பு / அனுமதிக்கு விண்ணப்பி',
+  'Half-day leave': 'அரை நாள் விடுப்பு', 'Comp-off': 'மாற்று விடுப்பு (Comp-off)', 'Which half': 'எந்தப் பாதி',
+  'First half (come in at mid-shift)': 'முதல் பாதி (ஷிஃப்ட் நடுவில் வருவேன்)', 'Second half (leave at mid-shift)': 'இரண்டாம் பாதி (ஷிஃப்ட் நடுவில் செல்வேன்)',
+  'Comp-off available': 'மாற்று விடுப்பு இருப்பு', 'Show: my department': 'காட்டு: என் துறை', 'Show: all departments': 'காட்டு: அனைத்துத் துறைகள்',
+  'No comp-off day available.': 'மாற்று விடுப்பு நாள் இல்லை.',
+  'Comp-off - paid, CL not used': 'மாற்று விடுப்பு — சம்பளம் உண்டு, CL பயன்படுத்தப்படவில்லை',
   'Type': 'வகை', 'Date': 'தேதி', 'Hours': 'மணி நேரம்', 'Reason': 'காரணம்', 'Casual Leave': 'தற்செயல் விடுப்பு',
   'Permission': 'அனுமதி (பர்மிஷன்)', 'Permission (hours)': 'அனுமதி (மணி நேரம்)', 'Reporting Manager (approver)': 'ரிப்போர்டிங் மேனேஜர் (அனுமதிப்பவர்)',
   'Alternative employee covering your work (required, same unit)': 'உங்கள் பணியைக் கவனிக்கும் மாற்று ஊழியர் (கட்டாயம், அதே யூனிட்)',
@@ -72,6 +78,9 @@ export const TA = {
 };
 
 const PATTERNS = [
+  [/^Comp-off \(([\d½.]+) days? available\)$/, (m) => `மாற்று விடுப்பு (${m[1]} நாள் இருப்பு)`],
+  [/^Half-day leave \((first|second) half\)$/, (m) => `அரை நாள் விடுப்பு (${m[1] === 'first' ? 'முதல்' : 'இரண்டாம்'} பாதி)`],
+  [/^([\d½.]+) days?$/, (m) => `${m[1]} நாள்`],
   [/^(\d+)m late - inside the (\d+)m grace for (.+), no impact$/, (m) => `${m[1]} நிமி தாமதம் — ${m[3]} சலுகை நேரம் ${m[2]} நிமிக்குள், பாதிப்பில்லை`],
   [/^(\d+)m late - (no approved permission|permission balance used up) · late day (\d+) this cycle \((\d+) more = (.+) day loss of pay\)$/,
     (m) => `${m[1]} நிமி தாமதம் — ${m[2] === 'no approved permission' ? 'அனுமதி இல்லை' : 'அனுமதி இருப்பு முடிந்தது'} · இந்த சுழற்சியில் ${m[3]}-வது தாமத நாள் (இன்னும் ${m[4]} நாள் = ${m[5]} நாள் சம்பளப் பிடித்தம்)`],
