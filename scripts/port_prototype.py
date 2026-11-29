@@ -4093,6 +4093,10 @@ rep2("""  function applyApprovedLeaveToAttendance(l){""", """  function openComp
   }
   function applyApprovedLeaveToAttendance(l){""")
 
+# ── 76. reporting managers get the bell too (their own notifications; RLS migration 0037) — e.g. "what's new". ──
+rep2("""        (role==='admin' ? '<button class="iconbtn notif-bell" id="adminBellBtn" title="Notifications">&#128276;<span class="notif-count" id="adminBellCount" hidden></span></button>' : '')+""",
+     """        ((role==='admin' || role==='manager') ? '<button class="iconbtn notif-bell" id="adminBellBtn" title="Notifications">&#128276;<span class="notif-count" id="adminBellCount" hidden></span></button>' : '')+""")
+
 module = '''// @ts-nocheck
 /* ============================================================================
  * WestMed Payroll System — screens and payroll logic.
