@@ -309,6 +309,7 @@ export default function HrmsApp() {
       notifications: () => store.loadNotifications(),
       updateNotification: (id: number, change: { read?: boolean; done?: boolean; by?: string }) => store.updateNotification(id, change),
       notificationFile: (id: number, index: number) => store.notificationFile(id, index),
+      sendNotifications: (list) => store.sendNotifications(list),
       addCompOff: (rec) => store.addCompOff(rec),
       removeCompOff: (id: number) => store.removeCompOff(id),
       setWeeklyOff: (empNo: string, days: string, from: string) => store.setWeeklyOff(empNo, days, from),

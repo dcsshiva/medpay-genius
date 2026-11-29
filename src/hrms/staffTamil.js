@@ -47,6 +47,9 @@ export const TA = {
   'Comp-off available': 'மாற்று விடுப்பு இருப்பு', 'Show: my department': 'காட்டு: என் துறை', 'Show: all departments': 'காட்டு: அனைத்துத் துறைகள்',
   'No comp-off day available.': 'மாற்று விடுப்பு நாள் இல்லை.',
   'Comp-off - paid, CL not used': 'மாற்று விடுப்பு — சம்பளம் உண்டு, CL பயன்படுத்தப்படவில்லை',
+  'Notifications': 'அறிவிப்புகள்', 'Mark as done': 'முடிந்தது எனக் குறி', 'Not done yet': 'இன்னும் முடியவில்லை', 'All': 'அனைத்தும்',
+  'New': 'புதியது', 'Steps': 'படிகள்', 'Files': 'கோப்புகள்', 'Download': 'பதிவிறக்கு',
+  'Nothing to do — every notification is done.': 'செய்ய எதுவும் இல்லை — அனைத்து அறிவிப்புகளும் முடிந்தன.', 'No notifications here.': 'இங்கே அறிவிப்புகள் இல்லை.',
   'Type': 'வகை', 'Date': 'தேதி', 'Hours': 'மணி நேரம்', 'Reason': 'காரணம்', 'Casual Leave': 'தற்செயல் விடுப்பு',
   'Permission': 'அனுமதி (பர்மிஷன்)', 'Permission (hours)': 'அனுமதி (மணி நேரம்)', 'Reporting Manager (approver)': 'ரிப்போர்டிங் மேனேஜர் (அனுமதிப்பவர்)',
   'Alternative employee covering your work (required, same unit)': 'உங்கள் பணியைக் கவனிக்கும் மாற்று ஊழியர் (கட்டாயம், அதே யூனிட்)',
@@ -78,6 +81,7 @@ export const TA = {
 };
 
 const PATTERNS = [
+  [/^Open \((\d+)\)$/, (m) => `திறந்தவை (${m[1]})`],
   [/^Comp-off \(([\d½.]+) days? available\)$/, (m) => `மாற்று விடுப்பு (${m[1]} நாள் இருப்பு)`],
   [/^Half-day leave \((first|second) half\)$/, (m) => `அரை நாள் விடுப்பு (${m[1] === 'first' ? 'முதல்' : 'இரண்டாம்'} பாதி)`],
   [/^([\d½.]+) days?$/, (m) => `${m[1]} நாள்`],

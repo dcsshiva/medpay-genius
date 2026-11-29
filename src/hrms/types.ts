@@ -103,6 +103,8 @@ export interface HrEnv {
   /** the bell in the admin header: notifications for the signed-in administrator */
   notifications(): Promise<HrNotification[]>;
   updateNotification(id: number, change: { read?: boolean; done?: boolean; by?: string }): Promise<void>;
+  /** send a notification to staff (administrators: anyone; reporting managers: their own team) — returns how many were sent */
+  sendNotifications(list: { empNo: string; title: string; message: string; steps: string[]; createdBy: string }[]): Promise<number>;
   /** an attached file's contents (base64) */
   notificationFile(id: number, index: number): Promise<string>;
   /** comp-off days earned: add (administrator / reporting manager) and remove */

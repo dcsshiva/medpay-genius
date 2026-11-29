@@ -753,6 +753,16 @@ export function createStore() {
       files: Array.isArray(r.files) ? r.files : [],
     }));
   }
+  /** send a notification to staff (administrators: anyone; reporting managers: their own team — RLS) */
+  async function sendNotifications(list: { empNo: string; title: string; message: string; steps: string[]; createdBy: string }[]) {
+    const rows = list.map(n => ({
+      recipient_email: `${String(n.empNo).trim().toLowerCase().replace(/[^a-z0-9._-]/g, '')}@staff.westmed.local`,
+      title: n.title, message: n.message || '', steps: n.steps || [], items: [], screen: null, created_by: n.createdBy || null,
+    }));
+    const { error } = await db.from('hr_notifications').insert(rows);
+    if (error) throw error;
+    return rows.length;
+  }
   /** an attached file's contents (base64), read only when it is downloaded */
   async function notificationFile(id: number, index: number): Promise<string> {
     const { data, error } = await db.from('hr_notifications').select('file_data').eq('id', id).maybeSingle();
@@ -791,7 +801,7 @@ export function createStore() {
 
   return {
     data, clear, prepare, loadAll, loadCycleRows, loadSettings, refreshLive, sync, tempId, hasPendingChanges,
-    finalizeCycle, reopenCycle, loadTrends, rosterMeta, applyRosterPlan, setAttendanceDay, cycleFinalized, logImport, importLog, setWeeklyOff, removeWeeklyOff, loadNotifications, updateNotification, notificationFile, addCompOff, removeCompOff, get who() { return who; },
+    finalizeCycle, reopenCycle, loadTrends, rosterMeta, applyRosterPlan, setAttendanceDay, cycleFinalized, logImport, importLog, setWeeklyOff, removeWeeklyOff, loadNotifications, updateNotification, notificationFile, sendNotifications, addCompOff, removeCompOff, get who() { return who; },
   };
 }
 

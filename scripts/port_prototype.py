@@ -4097,6 +4097,125 @@ rep2("""  function applyApprovedLeaveToAttendance(l){""", """  function openComp
 rep2("""        (role==='admin' ? '<button class="iconbtn notif-bell" id="adminBellBtn" title="Notifications">&#128276;<span class="notif-count" id="adminBellCount" hidden></span></button>' : '')+""",
      """        ((role==='admin' || role==='manager') ? '<button class="iconbtn notif-bell" id="adminBellBtn" title="Notifications">&#128276;<span class="notif-count" id="adminBellCount" hidden></span></button>' : '')+""")
 
+# ── 77. the bell for everyone (staff too: desktop and phone headers) and sending: administrators to any staff,
+#        reporting managers to their own team (RLS migration 0038). ──
+rep2("""  function paintBell(){
+    const el = document.getElementById('adminBellCount');
+    const btn = document.getElementById('adminBellBtn');
+    if(!el || !btn) return;
+    const open = NOTIFS.filter(n=>!n.doneAt).length;
+    const unread = NOTIFS.filter(n=>!n.doneAt && !n.readAt).length;
+    el.hidden = !open;
+    el.textContent = open;
+    btn.classList.toggle('notif-unread', unread>0);
+    btn.title = open ? open+' open notification'+(open>1?'s':'')+(unread ? ' ('+unread+' new)' : '') : 'Notifications';
+  }""", """  function paintBell(){
+    const open = NOTIFS.filter(n=>!n.doneAt).length;
+    const unread = NOTIFS.filter(n=>!n.doneAt && !n.readAt).length;
+    document.querySelectorAll('.notif-bell').forEach(btn=>{
+      const el = btn.querySelector('.notif-count');
+      if(el){ el.hidden = !open; el.textContent = open; }
+      btn.classList.toggle('notif-unread', unread>0);
+      btn.title = open ? open+' open notification'+(open>1?'s':'')+(unread ? ' ('+unread+' new)' : '') : 'Notifications';
+    });
+  }
+  function bellButton(id){ return '<button class="iconbtn notif-bell" id="'+id+'" title="Notifications" aria-label="Notifications">&#128276;<span class="notif-count" hidden></span></button>'; }
+  /* who the signed-in account may send to: administrators — all staff; reporting managers — their own team */
+  function notifSendPool(){
+    const a = currentAdminAccount;
+    if(!a) return null;
+    if(a.role==='admin') return STAFF.filter(s=>s.active!==false);
+    if(a.role==='manager') return STAFF.filter(s=>s.active!==false && s.reportingManager===a.username && s.empNo!==a.username);
+    return null;
+  }
+  function openSendNotification(){
+    const pool = (notifSendPool() || []).slice().sort((x,y)=>String(x.name).localeCompare(String(y.name)));
+    const isAdmin = currentAdminAccount && currentAdminAccount.role==='admin';
+    const picked = new Set();
+    const modalRoot = document.getElementById('modalRoot');
+    const depts = [...new Set(pool.map(s=>s.department).filter(Boolean))].sort((x,y)=>String(deptName(x)).localeCompare(String(deptName(y))));
+    modalRoot.innerHTML = ''+
+    '<div class="modal-back" id="modalBack"><div class="modal" style="max-width:760px;">'+
+      '<div class="modal-head"><h3 style="font-size:15px;">Send a notification</h3><button class="closebtn" id="modalClose">&#10005;</button></div>'+
+      '<div class="modal-body">'+
+        '<div class="hint" style="margin-bottom:8px;">'+(isAdmin ? 'Send to any staff member.' : 'Send to the staff who report to you.')+' They see it under the &#128276; bell in their app.</div>'+
+        '<div class="section-title">To</div>'+
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px;">'+
+          '<input class="search" id="nsSearch" placeholder="Search name or Staff Code…" style="flex:1;min-width:180px;">'+
+          (isAdmin ? '<select class="search" id="nsUnit"><option value="">All units</option>'+UNITS.filter(u=>!u.suspended).map(u=>'<option value="'+escapeAttr(u.code)+'">'+escapeHTML(u.name)+'</option>').join('')+'</select>' : '')+
+          (depts.length>1 ? '<select class="search" id="nsDept"><option value="">All departments</option>'+depts.map(d=>'<option value="'+escapeAttr(d)+'">'+escapeHTML(deptName(d))+'</option>').join('')+'</select>' : '')+
+        '</div>'+
+        '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;"><button class="iconbtn" id="nsAll">Select all shown</button><button class="iconbtn" id="nsNone">Clear</button><span class="hint" id="nsCount" style="margin:0;"></span></div>'+
+        '<div class="tbl-scroll" id="nsList" style="max-height:220px;border:1px solid var(--line);border-radius:8px;"></div>'+
+        '<div class="form-row" style="margin-top:10px;"><label>Title *</label><input id="nsTitle" maxlength="140" placeholder="e.g. Staff meeting on Monday at 9 AM"></div>'+
+        '<div class="form-row"><label>Message</label><textarea id="nsMsg" rows="3" placeholder="What they need to know"></textarea></div>'+
+        '<div class="form-row"><label>Steps (optional, one per line)</label><textarea id="nsSteps" rows="3"></textarea></div>'+
+        '<div class="error-text" id="nsErr"></div>'+
+        '<div style="display:flex;gap:8px;"><button class="iconbtn" id="nsBack">&larr; Back</button><button class="btn" id="nsSend" style="flex:1;">Send</button></div>'+
+      '</div>'+
+    '</div></div>';
+    const shown = ()=>{
+      const q = document.getElementById('nsSearch').value.trim().toLowerCase();
+      const u = isAdmin ? document.getElementById('nsUnit').value : '';
+      const dEl = document.getElementById('nsDept'); const d = dEl ? dEl.value : '';
+      return pool.filter(s=>(!u || s.unitCode===u) && (!d || s.department===d) && (!q || String(s.name).toLowerCase().includes(q) || String(s.empNo).includes(q)));
+    };
+    const drawList = ()=>{
+      const list = shown();
+      document.getElementById('nsList').innerHTML = list.length ? '<table class="narrow"><tbody>'+list.map(s=>'<tr><td style="width:28px;"><input type="checkbox" data-ns="'+escapeAttr(s.empNo)+'"'+(picked.has(s.empNo)?' checked':'')+' style="width:auto;min-height:0;"></td>'+
+        '<td>'+escapeHTML(s.name)+'</td><td class="mono">'+escapeHTML(s.empNo)+'</td><td>'+escapeHTML(deptName(s.department)||'')+'</td></tr>').join('')+'</tbody></table>'
+        : '<div class="note" style="margin:8px;">'+(pool.length ? 'No one matches.' : 'No staff to send to.')+'</div>';
+      document.getElementById('nsCount').textContent = picked.size+' selected';
+      document.querySelectorAll('[data-ns]').forEach(c=> c.onchange = ()=>{ c.checked ? picked.add(c.dataset.ns) : picked.delete(c.dataset.ns); document.getElementById('nsCount').textContent = picked.size+' selected'; });
+    };
+    ['nsSearch','nsUnit','nsDept'].forEach(id=>{ const el = document.getElementById(id); if(el) el[id==='nsSearch'?'oninput':'onchange'] = drawList; });
+    document.getElementById('nsAll').onclick = ()=>{ shown().forEach(s=>picked.add(s.empNo)); drawList(); };
+    document.getElementById('nsNone').onclick = ()=>{ picked.clear(); drawList(); };
+    document.getElementById('modalClose').onclick = ()=>{ modalRoot.innerHTML=''; };
+    document.getElementById('modalBack').addEventListener('click', e=>{ if(e.target.id==='modalBack') modalRoot.innerHTML=''; });
+    document.getElementById('nsBack').onclick = ()=> openNotifications();
+    document.getElementById('nsSend').onclick = async (ev)=>{
+      const err = document.getElementById('nsErr');
+      const title = document.getElementById('nsTitle').value.trim();
+      if(!picked.size){ err.textContent = 'Select at least one person.'; return; }
+      if(!title){ err.textContent = 'Enter a title.'; return; }
+      const message = document.getElementById('nsMsg').value.trim();
+      const steps = document.getElementById('nsSteps').value.split('\\n').map(x=>x.trim()).filter(Boolean);
+      const by = currentAdminAccount ? currentAdminAccount.name : '';
+      ev.target.disabled = true; ev.target.textContent = 'Sending…';
+      try{
+        const n = await env.sendNotifications([...picked].map(empNo=>({empNo, title, message, steps, createdBy: by})));
+        modalRoot.innerHTML = '';
+        alert('Notification sent to '+n+' staff member'+(n===1?'':'s')+'.');
+      }catch(e){
+        ev.target.disabled = false; ev.target.textContent = 'Send';
+        err.textContent = 'Could not send: '+((e && e.message) || e);
+      }
+    };
+    drawList();
+  }""")
+rep2("""      (n.steps && n.steps.length ? '<div class="section-title" style="margin:6px 0 2px;">How to fix</div>""",
+     """      (n.steps && n.steps.length ? '<div class="section-title" style="margin:6px 0 2px;">Steps</div>""")
+rep2("""          '<div class="tabs" style="margin-bottom:10px;">'+
+            [['open','Open ('+openCount+')'],['done','Done'],['all','All']]""", """          (notifSendPool() ? '<div style="display:flex;justify-content:flex-end;margin-bottom:8px;"><button class="btn sm" id="notifNewBtn">+ Send a notification</button></div>' : '')+
+          '<div class="tabs" style="margin-bottom:10px;">'+
+            [['open','Open ('+openCount+')'],['done','Done'],['all','All']]""")
+rep2("""      modalRoot.querySelectorAll('[data-notif-filter]').forEach(b=> b.onclick = ()=>{ NOTIFS_FILTER = b.dataset.notifFilter; draw(); });""",
+     """      modalRoot.querySelectorAll('[data-notif-filter]').forEach(b=> b.onclick = ()=>{ NOTIFS_FILTER = b.dataset.notifFilter; draw(); });
+      const newBtn = document.getElementById('notifNewBtn');
+      if(newBtn) newBtn.onclick = ()=> openSendNotification();""")
+# staff headers
+rep2("""          '<button class="iconbtn" id="changePwBtn">Change password</button>'+""", """          bellButton('staffBellBtn')+
+          '<button class="iconbtn" id="changePwBtn">Change password</button>'+""")
+rep2("""      '<details class="sp-menu">""", """      '<div style="display:flex;align-items:center;gap:8px;">'+bellButton('staffBellBtnPhone')+
+      '<details class="sp-menu">""")
+rep2("""          '<div class="sp-ver">'+escapeHTML(versionLine())+'</div></div>'+
+      '</details>'+""", """          '<div class="sp-ver">'+escapeHTML(versionLine())+'</div></div>'+
+      '</details></div>'+""")
+rep2("""    document.getElementById('changePwBtn').onclick = ()=> openChangePasswordModal('staff');""", """    document.getElementById('changePwBtn').onclick = ()=> openChangePasswordModal('staff');
+    document.querySelectorAll('#staffBellBtn, #staffBellBtnPhone').forEach(b=>{ b.onclick = ()=> openNotifications(); });
+    paintBell(); if(!NOTIFS_LOADED) loadNotifs();""")
+
 module = '''// @ts-nocheck
 /* ============================================================================
  * WestMed Payroll System — screens and payroll logic.
