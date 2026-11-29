@@ -90,6 +90,8 @@ export const HELP = {
     intro: t('Your pay cycle at a glance: days present, absent, late, leave used and balances.',
       'உங்கள் பே சைக்கிளின் சுருக்கம்: வந்த நாட்கள், வராத நாட்கள், தாமதம், பயன்படுத்திய விடுப்பு, மீதமுள்ள இருப்பு.'),
     steps: list([
+      ['The 🔔 bell (top of the page) shows messages from your reporting manager or HR. Open one, follow it, then tap Mark as done.',
+        '🔔 மணி (பக்கத்தின் மேலே) உங்கள் ரிப்போர்டிங் மேனேஜர் அல்லது HR அனுப்பிய செய்திகளைக் காட்டும். திறந்து படித்து, Mark as done அழுத்தவும்.'],
       ['On a phone, the Today card shows today\'s shift and your IN punch, and the next 7 days of shifts, week offs, holidays and leave from the Shift Planner ("usual" = your regular shift until your manager plans the day). Use the tabs at the bottom to move around.',
         'போனில், Today அட்டை இன்றைய ஷிஃப்ட், உங்கள் IN பதிவு, அடுத்த 7 நாட்களின் ஷிஃப்ட் / வார விடுமுறை / விடுமுறை / விடுப்பு ஆகியவற்றை ஷிஃப்ட் பிளானரிலிருந்து காட்டும் ("usual" = மேனேஜர் திட்டமிடும் வரை உங்கள் வழக்கமான ஷிஃப்ட்). கீழே உள்ள பொத்தான்கள் மூலம் மற்ற பக்கங்களுக்குச் செல்லலாம்.'],
       ['Present days are counted against all the days of the pay cycle (for example 20 / 31).',
@@ -204,6 +206,8 @@ export const HELP = {
     intro: t('The whole organisation at a glance for the selected pay cycle and unit.',
       'தேர்ந்தெடுத்த பே சைக்கிள் மற்றும் யூனிட்டுக்கான முழு நிறுவனத்தின் சுருக்கம்.'),
     steps: list([
+      ['The 🔔 bell: your notifications; "+ Send a notification" sends a message to any staff (search, unit and department filters, Select all shown).',
+        '🔔 மணி: உங்கள் அறிவிப்புகள்; "+ Send a notification" மூலம் எந்த ஊழியருக்கும் செய்தி அனுப்பலாம் (தேடல், யூனிட், துறை வடிகட்டிகள், Select all shown).'],
       ['Click any card (Total staff, Pending leave, Reporting managers…) to open its details.',
         'எந்த அட்டையையும் (மொத்த ஊழியர், நிலுவை விடுப்பு, ரிப்போர்டிங் மேனேஜர்கள்…) அழுத்தி அதன் விவரங்களைத் திறக்கலாம்.'],
       ['The daily attendance chart and calendar show present / absent per unit; click a day for the list of staff.',
@@ -224,6 +228,8 @@ export const HELP = {
     intro: t('Your own staff today: who is in, who is out, pending requests and tasks.',
       'இன்று உங்கள் ஊழியர்கள்: யார் வந்துள்ளனர், யார் இல்லை, நிலுவையிலுள்ள கோரிக்கைகள், பணிகள்.'),
     steps: list([
+      ['The 🔔 bell: your notifications; "+ Send a notification" sends a message to the staff who report to you (one, several or all).',
+        '🔔 மணி: உங்கள் அறிவிப்புகள்; "+ Send a notification" மூலம் உங்களிடம் ரிப்போர்ட் செய்யும் ஊழியர்களுக்கு (ஒருவர், சிலர் அல்லது அனைவர்) செய்தி அனுப்பலாம்.'],
       ['Check pending leave and permission requests and decide them quickly.',
         'நிலுவையிலுள்ள விடுப்பு / பர்மிஷன் கோரிக்கைகளைச் சரிபார்த்து விரைவில் முடிவு செய்யுங்கள்.'],
       ['Today\'s snapshot shows each of your staff with their punch and shift.',
