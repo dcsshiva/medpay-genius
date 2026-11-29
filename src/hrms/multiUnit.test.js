@@ -50,3 +50,13 @@ test('ranges and unit coverage from the import log', () => {
     { unit: 'U2', missing: [{ from: '2026-11-01', to: '2026-11-05' }] },
   ]);
 });
+
+test('another unit\'s file does not mark a single-unit staff member absent', async () => {
+  const { skipOtherUnitBlank } = await import('./multiUnit.js');
+  const keerthana = { empNo: '2100343', unitCode: 'U1', multiUnit: false };
+  assert.equal(skipOtherUnitBlank({ status: 'A' }, keerthana, 'U2'), true);
+  assert.equal(skipOtherUnitBlank({ status: 'P', in: '09:03' }, keerthana, 'U2'), false); // she did punch there
+  assert.equal(skipOtherUnitBlank({ status: 'A' }, keerthana, 'U1'), false);              // her own unit
+  assert.equal(skipOtherUnitBlank({ status: 'A' }, { ...keerthana, multiUnit: true }, 'U2'), false);
+  assert.equal(skipOtherUnitBlank({ status: 'A' }, keerthana, null), false);              // mixed file: unit unknown
+});

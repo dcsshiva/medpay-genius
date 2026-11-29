@@ -21,9 +21,10 @@ import { upcomingDays } from './staffToday.js';
 import { minutesWorked, fmtHours } from './workHours.js';
 import { MANAGERS, shiftAllowed, shiftsForStaff, departmentsLabel } from './shiftScope.js';
 import { lateRule, addLateDay, lateDayNote, extraDaysFor, fmtDays } from './lateRule.js';
+import { HALF_DAY, COMP_OFF as COMP_OFF_TYPE, COMP_OFF_VALID_DAYS as COMP_OFF_VALID, halfDayAllowed, halfDayStartMin, halfLabel, compOffExpiry, compOffBalance } from './leaveExtras.js';
 import { translateText } from './staffTamil.js';
 import { leaveUpdates, markSeen, updateText } from './staffNotices.js';
-import { fileUnit, multiUnitGaps, coverage, ranges } from './multiUnit.js';
+import { fileUnit, multiUnitGaps, coverage, ranges, skipOtherUnitBlank } from './multiUnit.js';
 import { parsePunchMonitor, looksLikeName } from './punchMonitor.js';
 import { earningsLines, pfBase, cycleAdjustments, statutory, buildPayslip } from './payslip.js';
 const LETTERHEAD_URL = '/payslip/westmed-letterhead.png';
@@ -85,6 +86,11 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
   function permissionDisplay(q, raw){ return raw <= q ? {raw, used: raw, remaining: q - raw} : {raw, used: permissionPoolMin(q), remaining: 0}; }
   function staffMonthlyPermissionMin(emp){ return Math.round((emp.monthlyPermissionHours ?? (defaultPermMin()/60)) * 60); }
   let TASK_TEMPLATES = env.data.TASK_TEMPLATES;
+  const COMP_OFF = env.data.COMP_OFF || [];
+  /* comp-off days available to a staff member today (oldest credit first; pending requests hold a day) */
+  function compOffFor(empNo){
+    return compOffBalance(COMP_OFF.filter(c=>c.empNo===empNo), LEAVES.filter(l=>l.empNo===empNo && l.type===COMP_OFF_TYPE), todayISO());
+  }
   let ROSTER = env.data.ROSTER; // admin per-date overrides: ROSTER["<empNo>|<date>"] = shift code
   function rosterKey(empNo, date){ return empNo+'|'+date; }
   function shiftByCode(code){ return SHIFT_MASTER.find(s=>s.code===code); }
@@ -158,6 +164,10 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     let totalDeduction = 0;
     let otMinutesTotal = 0;
     const extraLateUsed = {}; // per shift code, this cycle
+    const halfDays = {}; // approved half-day leave: date → 'first' | 'second'
+    LEAVES.forEach(l=>{ if(l.empNo===empNo && l.type===HALF_DAY && l.status==='Approved') halfDays[l.date] = l.half || 'second'; });
+    const doubleAsCompOff = new Set(COMP_OFF.filter(c=>c.empNo===empNo && c.kind==='double').map(c=>c.earnedOn));
+    const holidayCompOff = new Set(COMP_OFF.filter(c=>c.empNo===empNo && c.kind==='holiday').map(c=>c.earnedOn));
     const lateRuleNow = lateRule(PAYROLL_SETTINGS);
     let lateCount = 0, lateLop = 0, extraDays = 0;
     const rows = [];
@@ -169,12 +179,15 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
       if(isHoliday(rec.date)){
         row.status = 'H';
         row.note = 'Declared holiday - no impact regardless of punch';
+        if(rec.in || rec.out){ row.holidayWorked = true; row.note += ' · worked on the holiday'+(holidayCompOff.has(rec.date) ? ' — comp-off given' : ' — comp-off can be given'); }
       } else if(rec.status==='WO' || rec.status==='H'){
         // no work scheduled
+      } else if(rec.status==='CO'){
+        row.note='Comp-off - paid, CL not used';
       } else if(rec.status==='AL'){
           row.note='Approved leave (set by reporting manager) - paid, CL not used';
         } else if(rec.status==='CL'){
-        if(clRemaining>0){ clRemaining--; row.note='Casual leave (paid)'; }
+        if(clRemaining>=1){ clRemaining--; row.note='Casual leave (paid)'; }
         else { row.deduction=perDay; totalDeduction+=perDay; row.note='CL quota exhausted - day unpaid'; }
         if(rec.permMin){
           const used = Math.min(rec.permMin, permissionRemaining);
@@ -183,19 +196,27 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
           row.note += ' + ' + used + ' min permission also used';
         }
       } else if(rec.status==='A'){
-        if(clRemaining>0){ clRemaining--; row.note='Unplanned absence - auto-covered by CL'; }
+        if(clRemaining>=1){ clRemaining--; row.note='Unplanned absence - auto-covered by CL'; }
+        else if(clRemaining>0){ clRemaining=0; row.deduction=perDay/2; totalDeduction+=perDay/2; row.note='Unplanned absence - ½ CL left used, ½ day loss of pay'; }
         else { row.deduction=perDay; totalDeduction+=perDay; row.note='Unplanned absence - loss of pay'; }
+        if(halfDays[rec.date]) row.note += ' (half-day leave was approved, but there is no punch)';
       } else if(rec.status==='P'){
         const inMin = toMin(row.inTime);
-        const shift = effectiveShift(empNo, rec.date, inMin);
+        // a half-day leave keeps the Staff Master (General) shift — a mid-day IN must not pick another shift
+        const hdOwn = halfDays[rec.date] ? shiftByCode((findStaff(empNo) || {}).shiftCode) : null;
+        const shift = (hdOwn && !shiftByCode(ROSTER[rosterKey(empNo, rec.date)])) ? hdOwn : effectiveShift(empNo, rec.date, inMin);
         row.shift = shift;
         row.shiftOverridden = !!shiftByCode(ROSTER[rosterKey(empNo, rec.date)]); // a planned WO is not a shift override
-        const late = Math.max(0, inMin - shiftStartMin(shift));
+        const hd = halfDays[rec.date];
+        const late = Math.max(0, inMin - (hd ? halfDayStartMin(shift, hd) : shiftStartMin(shift)));
         row.lateMin = late;
         const grace = shift.allowedLateMin ?? 15;
         const extraBand = shift.allowedExtraLateMin ?? 0;
         const extraCap = shift.extraLateMaxPerMonth ?? 0;
         extraLateUsed[shift.code] = extraLateUsed[shift.code] || 0;
+        const approvedToday = approvedPermMin[rec.date] || 0;
+        const permToday = approvedToday ? Math.min(approvedToday, permissionRemaining) : 0;
+        if(permToday){ permissionRemaining -= permToday; row.permUsed = permToday; }
 
         if(late === 0){
           row.note = 'On time';
@@ -205,13 +226,10 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
           extraLateUsed[shift.code]++;
           row.note = late+'m late - covered by monthly extra-late allowance ('+extraLateUsed[shift.code]+'/'+extraCap+' used on '+shift.name+')';
         } else {
-          const approvedToday = approvedPermMin[rec.date] || 0;
-          const fromPerm = permissionCover(late, approvedToday, permissionRemaining);
-          permissionRemaining -= fromPerm;
-          row.permUsed = fromPerm;
+          const fromPerm = Math.min(late, permToday);
           const uncovered = late - fromPerm;
 
-          if(uncovered > 0){
+          if(uncovered > (fromPerm > 0 ? grace : 0)){
             const step = addLateDay(lateCount, lateRuleNow);
             lateCount = step.count;
             row.lateCount = step.count;
@@ -228,8 +246,15 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
             row.note = late+'m late - covered by approved permission ('+fmtMin(approvedToday)+')';
           }
         }
+        if(permToday && !/permission/.test(row.note)) row.note += ' · approved permission '+fmtMin(permToday)+' counted';
 
-        const xd = extraDaysFor(shift);
+        if(hd){
+          row.halfDay = hd;
+          if(clRemaining>=0.5){ clRemaining-=0.5; row.note += ' · half-day leave ('+halfLabel(hd)+') — ½ CL'; }
+          else { row.deduction += perDay/2; totalDeduction += perDay/2; row.note += ' · half-day leave ('+halfLabel(hd)+') — no CL left, ½ day loss of pay'; }
+        }
+        const xd = doubleAsCompOff.has(rec.date) ? 0 : extraDaysFor(shift);
+        if(extraDaysFor(shift) > 0 && !xd) row.note += ' · double shift ('+shift.name+') taken as comp-off — no extra pay';
         if(xd > 0){
           row.extraDays = xd; extraDays += xd;
           row.note += ' · double shift ('+shift.name+'): counts as '+fmtDays(1+xd)+' days, '+fmtDays(xd)+' extra day paid';
@@ -293,6 +318,8 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
       holidayDays: rows.filter(r=>r.status==='H').length,
       clDays: rows.filter(r=>r.status==='CL').length,
       alDays: rows.filter(r=>r.status==='AL').length,
+      coDays: rows.filter(r=>r.status==='CO').length,
+      halfDays: rows.filter(r=>r.halfDay).length,
       absentDays: rows.filter(r=>r.status==='A').length,
       cycleLen,
     };
@@ -301,7 +328,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
 
   /* ================= shared bits ================= */
   function statusPill(status){
-    const label = {P:'Present', CL:'CL', AL:'Approved leave', A:'Absent', WO:'Week Off', H:'Holiday',
+    const label = {P:'Present', CL:'CL', AL:'Approved leave', CO:'Comp-off', A:'Absent', WO:'Week Off', H:'Holiday',
       Open:'Open', InProgress:'In Progress', Accepted:'Accepted', Review:'Review', Done:'Done', Closed:'Closed',
       Pending:'Pending', Approved:'Approved', Rejected:'Rejected', Revoked:'Approval withdrawn'}[status] || status;
     const cls = status.replace(/\s/g,'');
@@ -332,14 +359,13 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
         '<td class="mono">'+(r.status==='P' && minutesWorked(r.inTime, r.outTime) ? fmtHours(minutesWorked(r.inTime, r.outTime)) : '—')+'</td>'+
         '<td class="mono">'+late+'</td>'+
         '<td class="mono">'+perm+'</td>'+
-        '<td class="mono">'+ot+'</td>'+
         (hideSal ? '' : '<td class="mono">'+ded+'</td>'+
         '<td class="mono">'+fmtMoney(r.runningNet)+'</td>')+
         '<td class="note">'+r.note+'</td>'+
       '</tr>';
     }).join('');
     return '<div class="tbl-scroll"><table><thead><tr>'+
-      '<th>Date</th><th>Day</th><th>Status</th><th>Shift</th><th>In</th><th>Out</th><th>Hours</th><th>Late</th><th>Permission</th><th>OT</th>'+(hideSal ? '' : '<th>Deduction</th><th>Net to date</th>')+'<th>Note</th>'+
+      '<th>Date</th><th>Day</th><th>Status</th><th>Shift</th><th>In</th><th>Out</th><th>Hours</th><th>Late</th><th>Permission</th>'+(hideSal ? '' : '<th>Deduction</th><th>Net to date</th>')+'<th>Note</th>'+
       '</tr></thead><tbody>'+trs+'</tbody></table></div>';
   }
 
@@ -371,7 +397,6 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     '</div>'+
     '<div class="stats">'+
       stat('Present days', summary.presentDays+' / '+ env.cycle.dates.length)+
-      stat('Hours worked', fmtHours(summary.workedMin || 0))+
       stat('Late instances', summary.lateDays + (summary.lateLopDays ? ' · '+fmtDays(summary.lateLopDays)+' day LOP' : ''), summary.lateLopDays ? 'rose' : '')+
       (summary.extraDays ? stat('Double-shift days', '+'+fmtDays(summary.extraDays), 'teal') : '')+
       stat('Permission used', fmtMin(summary.permissionUsed)+' / '+fmtMin(summary.monthlyPermissionMin))+
@@ -415,7 +440,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
       '<div class="tbl-scroll"><table class="narrow"><thead><tr><th>Staff</th><th>Date</th><th>Type</th><th>Covering</th></tr></thead><tbody>'+
       approved.map(l=>{
         const s = findStaff(l.empNo), alt = findStaff(l.altEmpNo);
-        return '<tr><td>'+(s?s.name:l.empNo)+'</td><td class="mono">'+fmtDate(l.date)+(l.hours?' &middot; '+l.hours+'h':'')+'</td><td>'+leaveTypeLabel(l.type)+'</td><td>'+(alt?alt.name:'—')+'</td></tr>';
+        return '<tr><td>'+(s?s.name:l.empNo)+'</td><td class="mono">'+fmtDate(l.date)+(l.hours?' &middot; '+l.hours+'h':'')+'</td><td>'+leaveTypeLabel(l.type, l)+'</td><td>'+(alt?alt.name:'—')+'</td></tr>';
       }).join('')+
       '</tbody></table></div>';
   }
@@ -488,7 +513,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     return '<tr data-leave="'+l.id+'">'+
       '<td class="mono">'+l.id+'</td>'+
       (opts.showStaff!==false ? '<td>'+(s?s.name:l.empNo)+'</td>' : '')+
-      '<td>'+leaveTypeLabel(l.type)+'</td>'+
+      '<td>'+leaveTypeLabel(l.type, l)+'</td>'+
       '<td class="mono">'+fmtDate(l.date)+(l.hours?' &middot; '+l.hours+'h':'')+'</td>'+
       '<td class="wrap-cell">'+l.reason+(bal?'<div class="hint">CL '+bal.clRemaining+'/'+bal.monthlyCL+' &middot; Permission '+fmtMin(bal.permissionRemaining)+'/'+fmtMin(bal.monthlyPermissionMin)+' remaining</div>':'')+'</td>'+
       (opts.showRouting ? '<td>'+(mgr?mgr.name:(s && topManagerFor(s) ? escapeHTML(topManagerFor(s))+' (Administrator)' : '—'))+'</td><td>'+(alt?alt.name:'—')+'</td>' : '')+
@@ -677,14 +702,14 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
         (staffPhone() ? todayCard(result) : '')+
         profileAndStats(result, hideSal)+
         (coveringFor.length ? '<div class="footnote" style="background:#fff8e6;border:1px solid #f0d98c;border-radius:8px;padding:10px 12px;margin-bottom:14px;">'+
-          '<b>You are covering for:</b> '+coveringFor.map(l=>{ const p = findStaff(l.empNo); return (p?p.name:l.empNo)+' on '+fmtDate(l.date)+' ('+leaveTypeLabel(l.type)+')'; }).join('; ')+
+          '<b>You are covering for:</b> '+coveringFor.map(l=>{ const p = findStaff(l.empNo); return (p?p.name:l.empNo)+' on '+fmtDate(l.date)+' ('+leaveTypeLabel(l.type, l)+')'; }).join('; ')+
         '</div>' : '')+
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;" class="stack-mobile">'+
           '<div><div class="section-title">Tasks due soon</div><ul class="list-plain">'+
             (myTasks.slice(0,4).map(t=>'<li><span>'+t.title+'</span>'+statusPill(t.status)+'</li>').join('') || '<li>No tasks assigned.</li>')+
           '</ul></div>'+
           '<div><div class="section-title">Recent leave / permission</div><ul class="list-plain">'+
-            (myLeaves.slice(0,4).map(l=>'<li><span>'+leaveTypeLabel(l.type)+' &middot; '+fmtDate(l.date)+'</span>'+statusPill(l.status)+'</li>').join('') || '<li>No requests filed.</li>')+
+            (myLeaves.slice(0,4).map(l=>'<li><span>'+leaveTypeLabel(l.type, l)+' &middot; '+fmtDate(l.date)+'</span>'+statusPill(l.status)+'</li>').join('') || '<li>No requests filed.</li>')+
           '</ul></div>'+
         '</div>'+
         '<div class="footnote">Open tasks: '+openTasks+' &middot; Leave/permission requests filed this cycle: '+myLeaves.length+'</div>';
@@ -728,12 +753,14 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
         '<div class="stats">'+
           stat('CL remaining', result.summary.clRemaining+' / '+result.summary.monthlyCL, 'teal')+
           stat('Permission remaining', fmtMin(result.summary.permissionRemaining)+' / '+fmtMin(result.summary.monthlyPermissionMin), 'teal')+
+          (()=>{ const b = compOffFor(currentStaff); return (b.available || COMP_OFF.some(c=>c.empNo===currentStaff)) ? stat('Comp-off available', fmtDays(b.available)+' day'+(b.available===1?'':'s'), 'teal') : ''; })()+
         '</div>'+
+        (()=>{ const b = compOffFor(currentStaff); return b.expiringSoon.length ? '<div class="hint" style="margin:-4px 0 10px;">Comp-off expiring soon: '+b.expiringSoon.map(c=>fmtDays(c.left)+' day by '+fmtDate(c.expiresOn)).join(', ')+'.</div>' : ''; })()+
         (HOLIDAYS.length ? '<div class="section-title">Company holidays this cycle</div>'+
           '<div class="tbl-scroll"><table class="narrow"><thead><tr><th>Date</th><th>Holiday</th></tr></thead><tbody>'+
           HOLIDAYS.filter(h=>!h.suspended).sort((a,b)=>a.date.localeCompare(b.date)).map(h=>'<tr><td class="mono">'+fmtDate(h.date)+'</td><td>'+h.name+'</td></tr>').join('')+
           '</tbody></table></div>' : '')+
-        '<div class="emp-toolbar"><div class="section-title" style="margin:0;">My requests</div><button class="btn sm" id="newLeaveBtn">+ Apply for CL / Permission</button></div>'+
+        '<div class="emp-toolbar"><div class="section-title" style="margin:0;">My requests</div><button class="btn sm" id="newLeaveBtn">+ Apply for leave / permission</button></div>'+
         (staffPhone() ? leaveCards(myLeaves) : '<div class="tbl-scroll"><table class="narrow"><thead><tr><th>ID</th><th>Type</th><th>Date</th><th>Reason</th><th>Reporting Manager</th><th>Alternative employee</th><th>Status</th></tr></thead><tbody>'+
         (myLeaves.map(l=>leaveRow(l,{showStaff:false, showRouting:true})).join('') || '<tr><td colspan="7" class="note">No requests yet.</td></tr>')+
         '</tbody></table></div>');
@@ -772,14 +799,20 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     const emp = findStaff(empNo);
     let myMgr = (emp.reportingManager && findStaff(emp.reportingManager) && findStaff(emp.reportingManager).active!==false) ? findStaff(emp.reportingManager) : null;
     const sameUnitStaff = STAFF.filter(s=>s.unitCode===emp.unitCode && s.empNo!==empNo);
+    const canHalf = halfDayAllowed(shiftByCode(emp.shiftCode));
+    const coBal = compOffFor(empNo);
     if(!myMgr && emp.reportingManager===TOP_MGR) myMgr = {empNo: TOP_MGR, name: topMgrLabel()};
     const modalRoot = document.getElementById('modalRoot');
     modalRoot.innerHTML = ''+
     '<div class="modal-back" id="modalBack"><div class="modal narrow">'+
-      '<div class="modal-head"><h3 style="font-size:15px;">Apply for CL / Permission</h3><button class="closebtn" id="modalClose">✕</button></div>'+
+      '<div class="modal-head"><h3 style="font-size:15px;">Apply for leave / permission</h3><button class="closebtn" id="modalClose">✕</button></div>'+
       '<div class="modal-body">'+
-        '<div class="form-row"><label>Type</label><select id="lvType"><option value="CL">Casual Leave</option><option value="Permission">Permission (hours)</option></select></div>'+
+        '<div class="form-row"><label>Type</label><select id="lvType"><option value="CL">Casual Leave</option><option value="Permission">Permission (hours)</option>'+
+          (canHalf ? '<option value="'+HALF_DAY+'">Half-day leave</option>' : '')+
+          (coBal.available>=1 ? '<option value="'+COMP_OFF_TYPE+'">Comp-off ('+fmtDays(coBal.available)+' day'+(coBal.available===1?'':'s')+' available)</option>' : '')+
+        '</select></div>'+
         '<div class="form-row" id="lvHoursRow" style="display:none;"><label>Hours</label><input id="lvHours" type="number" min="1" max="4" value="2"></div>'+
+        '<div class="form-row" id="lvHalfRow" style="display:none;"><label>Which half</label><select id="lvHalf"><option value="first">First half (come in at mid-shift)</option><option value="second">Second half (leave at mid-shift)</option></select></div>'+
         '<div class="form-row"><label>Date</label><input id="lvDate" type="date" value="'+todayISO()+'"></div>'+
         '<div class="form-row"><label>Reason</label><textarea id="lvReason" rows="2" placeholder="Reason for request"></textarea></div>'+
         '<div class="form-row"><label>Reporting Manager (approver)</label><select id="lvManager">'+
@@ -787,15 +820,35 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
             : '<option value="">No reporting manager assigned — please contact HR/Admin</option>')+
         '</select></div>'+
         (myMgr ? '' : '<div class="error-text">You can\'t apply until HR/Admin assigns your reporting manager in Staff Master.</div>')+
-        '<div class="form-row"><label>Alternative employee covering your work (required, same unit)</label><select id="lvAlt">'+
-          '<option value="">Select a colleague…</option>'+
-          (sameUnitStaff.length ? sameUnitStaff.map(s=>'<option value="'+s.empNo+'">'+s.name+' ('+s.empNo+')</option>').join('') : '')+
-        '</select></div>'+
+        '<div class="form-row"><label>Alternative employee covering your work (required, same unit)</label>'+
+          '<input id="lvAltSearch" type="search" placeholder="Search name or Staff Code…" autocomplete="off" style="margin-bottom:6px;">'+
+          '<select id="lvAltAll" style="margin-bottom:6px;"><option value="dept">Show: my department</option><option value="all">Show: all departments</option></select>'+
+          '<select id="lvAlt"></select></div>'+
         '<div class="error-text" id="lvError"></div>'+
         '<button class="btn" style="width:100%;'+(myMgr?'':'opacity:.5;cursor:not-allowed;')+'" id="lvSubmit" '+(myMgr?'':'disabled')+'>Submit request</button>'+
       '</div>'+
     '</div></div>';
-    document.getElementById('lvType').onchange = (e)=> document.getElementById('lvHoursRow').style.display = e.target.value==='Permission' ? 'block' : 'none';
+    document.getElementById('lvType').onchange = (e)=>{
+      document.getElementById('lvHoursRow').style.display = e.target.value==='Permission' ? 'block' : 'none';
+      document.getElementById('lvHalfRow').style.display = e.target.value===HALF_DAY ? 'block' : 'none';
+    };
+    {
+      const sameDept = sameUnitStaff.filter(s=> s.department && s.department===emp.department);
+      const altAll = document.getElementById('lvAltAll');
+      if(!sameDept.length) altAll.value = 'all';
+      const drawAlt = ()=>{
+        const sel = document.getElementById('lvAlt'), cur = sel.value;
+        const q = document.getElementById('lvAltSearch').value.trim().toLowerCase();
+        const pool = (altAll.value==='all' ? sameUnitStaff : sameDept).filter(s=> !q || String(s.name).toLowerCase().includes(q) || String(s.empNo).includes(q))
+          .slice().sort((a,b)=> String(a.name).localeCompare(String(b.name)));
+        sel.innerHTML = '<option value="">'+(pool.length ? 'Select a colleague… ('+pool.length+')' : 'No match — try another name or show all departments')+'</option>'+
+          pool.map(s=>'<option value="'+escapeAttr(s.empNo)+'"'+(s.empNo===cur?' selected':'')+'>'+escapeHTML(s.name)+' ('+escapeHTML(s.empNo)+')'+(altAll.value==='all' && s.department!==emp.department ? ' · '+escapeHTML(deptName(s.department)) : '')+'</option>').join('');
+        if(pool.length===1) sel.value = pool[0].empNo;
+      };
+      document.getElementById('lvAltSearch').oninput = drawAlt;
+      altAll.onchange = drawAlt;
+      drawAlt();
+    }
     document.getElementById('modalClose').onclick = ()=> modalRoot.innerHTML='';
     document.getElementById('modalBack').addEventListener('click', e=>{ if(e.target.id==='modalBack') modalRoot.innerHTML=''; });
     document.getElementById('lvSubmit').onclick = ()=>{
@@ -809,6 +862,8 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
         reason:document.getElementById('lvReason').value || 'Not specified', status:'Pending',
         reportingManager: myMgr.empNo, altEmpNo};
       if(type==='Permission') rec.hours = parseInt(document.getElementById('lvHours').value)||1;
+      if(type===HALF_DAY) rec.half = document.getElementById('lvHalf').value;
+      if(type===COMP_OFF_TYPE && compOffFor(empNo).available < 1){ err.textContent = 'No comp-off day available.'; return; }
       LEAVES.push(rec);
       modalRoot.innerHTML='';
       renderStaffDashboard();
@@ -1403,7 +1458,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
   /* ---- Approved leave for an absence (reporting manager / administrator) ---- */
   const APPROVED_LEAVE = 'AL';
   const MANAGER_WO = 'WO';
-  function leaveTypeLabel(t){ return t===APPROVED_LEAVE ? 'Approved leave' : t===MANAGER_WO ? 'Week off' : t; }
+  function leaveTypeLabel(t, l){ return t===APPROVED_LEAVE ? 'Approved leave' : t===MANAGER_WO ? 'Week off' : t===HALF_DAY ? 'Half-day leave'+(l && l.half ? ' ('+halfLabel(l.half)+')' : '') : t===COMP_OFF_TYPE ? 'Comp-off' : t; }
   function openApprovedLeaveDialog(scopedIds){
     const isMgr = currentAdminAccount.role==='manager';
     const today = todayISO();
@@ -1733,7 +1788,6 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     const late = rows.filter(r=> r.status==='P' && r.lateMin > (r.shift ? (r.shift.allowedLateMin ?? 15) : 15)).length;
     const absent = rows.filter(r=> r.status==='A').length;
     const head = '<div class="dc-summary"><span><b>'+result.summary.presentDays+'</b> present</span><span><b>'+late+'</b> late</span><span><b>'+absent+'</b> absent</span>'+
-      '<span><b>'+fmtHours(result.summary.workedMin || 0)+'</b> worked</span>'+
       (hideSal ? '' : '<span>Net <b>'+fmtMoney(result.summary.finalNet)+'</b></span>')+'</div>';
     if(!rows.length) return head+'<div class="note">No attendance imported for this pay cycle yet.</div>';
     return head + rows.map(r=>{
@@ -1773,7 +1827,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     return leaves.slice().sort((a,b)=> (b.date||'').localeCompare(a.date||'')).map(l=>{
       const alt = findStaff(l.altEmpNo);
       return '<div class="day-card">'+
-        '<div class="dc-top"><span><b>'+escapeHTML(leaveTypeLabel(l.type))+'</b> &middot; '+fmtDate(l.date)+(l.hours ? ' &middot; '+l.hours+'h' : '')+'</span>'+statusPill(l.status)+'</div>'+
+        '<div class="dc-top"><span><b>'+escapeHTML(leaveTypeLabel(l.type, l))+'</b> &middot; '+fmtDate(l.date)+(l.hours ? ' &middot; '+l.hours+'h' : '')+'</span>'+statusPill(l.status)+'</div>'+
         (l.reason ? '<div class="dc-note">'+escapeHTML(l.reason)+'</div>' : '')+
         (alt ? '<div class="dc-line">Covering: '+escapeHTML(alt.name)+'</div>' : '')+
         (l.decidedBy ? '<div class="dc-line hint" style="margin:0;">'+(l.status==='Rejected' ? 'Rejected' : 'Approved')+' by '+escapeHTML(l.decidedBy)+' &middot; '+fmtDate(l.decidedOn)+'</div>' : '')+
@@ -2663,7 +2717,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
   function xLeaveList(title, leaves, hint){
     return {title, build: ()=> (hint ? xHint(hint) : '')+
       xTable(['Staff','Type','Date','Reason','Covering','Status'], leaves.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(l=>
-        xRow('', [xStaffLink(l.empNo), escapeHTML(leaveTypeLabel(l.type))+(l.hours ? ' &middot; '+l.hours+'h' : ''), xMono(fmtDate(l.date)),
+        xRow('', [xStaffLink(l.empNo), escapeHTML(leaveTypeLabel(l.type, l))+(l.hours ? ' &middot; '+l.hours+'h' : ''), xMono(fmtDate(l.date)),
           '<span class="note">'+escapeHTML(l.reason||'—')+'</span>', l.altEmpNo ? xStaffLink(l.altEmpNo) : '—', statusPill(l.status)])), 'No requests.')+
       '<div class="footnote">Approve or reject from the Leave &amp; Permission tab.</div>'};
   }
@@ -2747,14 +2801,14 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
       '</tbody></table></div>'+
       '<div class="section-title" style="margin-top:16px;">Upcoming leave calendar</div>'+
       (upcomingLeaves.length ? '<div class="tbl-scroll"><table class="narrow"><thead><tr><th>Staff</th><th>Date</th><th>Type</th><th>Covering</th></tr></thead><tbody>'+
-        upcomingLeaves.map(l=>{ const s=findStaff(l.empNo), alt=findStaff(l.altEmpNo); return '<tr><td>'+(s?s.name:l.empNo)+'</td><td class="mono">'+fmtDate(l.date)+(l.hours?' &middot; '+l.hours+'h':'')+'</td><td>'+leaveTypeLabel(l.type)+'</td><td>'+(alt?alt.name:'—')+'</td></tr>'; }).join('')+
+        upcomingLeaves.map(l=>{ const s=findStaff(l.empNo), alt=findStaff(l.altEmpNo); return '<tr><td>'+(s?s.name:l.empNo)+'</td><td class="mono">'+fmtDate(l.date)+(l.hours?' &middot; '+l.hours+'h':'')+'</td><td>'+leaveTypeLabel(l.type, l)+'</td><td>'+(alt?alt.name:'—')+'</td></tr>'; }).join('')+
         '</tbody></table></div>' : '<div class="note" style="padding:8px 0;">No approved upcoming leave for your team.</div>')+
       (pendingLeave.length ? '<div class="section-title" style="margin-top:16px;">Pending leave approvals</div>'+
         '<div class="tbl-scroll"><table class="narrow"><thead><tr><th>Staff</th><th>Type</th><th>Date</th><th>CL balance</th><th>Permission balance</th></tr></thead><tbody>'+
         pendingLeave.map(l=>{
           const s = findStaff(l.empNo);
           const sum = s ? computeCycle(s.empNo).summary : null;
-          return '<tr><td>'+(s?s.name:l.empNo)+'</td><td>'+leaveTypeLabel(l.type)+'</td><td class="mono">'+fmtDate(l.date)+'</td>'+
+          return '<tr><td>'+(s?s.name:l.empNo)+'</td><td>'+leaveTypeLabel(l.type, l)+'</td><td class="mono">'+fmtDate(l.date)+'</td>'+
             '<td class="mono">'+(sum?sum.clRemaining+' / '+sum.monthlyCL:'—')+'</td>'+
             '<td class="mono">'+(sum?fmtMin(sum.permissionRemaining)+' / '+fmtMin(sum.monthlyPermissionMin):'—')+'</td></tr>';
         }).join('')+
@@ -3138,6 +3192,11 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
   }
   async function commitAttendanceImport(records){
     let added=0, updated=0;
+    {
+      const unitOfFile = fileUnit(records.map(r=>r.empNo), new Map(STAFF.map(s=>[s.empNo, s]))).unit;
+      const kept = records.filter(r=> !skipOtherUnitBlank(r, findStaff(r.empNo), unitOfFile));
+      if(kept.length && kept.length < records.length) records = kept;
+    }
     // dates outside the loaded pay cycle: read what is already saved, so it is merged, not overwritten
     const stored = {};
     const outside = records.filter(r=> r.date < env.cycle.start || r.date > env.cycle.end);
@@ -3922,6 +3981,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     whosOutBoard(scopedIds)+
     '<div class="emp-toolbar"><div class="section-title" style="margin:0;">Leave &amp; permission requests</div>'+
       '<button class="btn sm" id="alAddBtn" title="Turn an absence of your staff into approved leave (paid, does not use CL) or a week off">+ Approved leave / week off for an absence</button>'+
+      '<button class="btn sm" id="coBtn" title="Give comp-off for a double shift, work on a holiday or pending leave; see each person\'s comp-off days">Comp-off</button>'+
       (isManager ? '<span class="badge teal">Routed to you as reporting manager</span>' : (adminUnitFilter!=='ALL'?'<span class="badge teal">Scoped to '+unitName(adminUnitFilter)+'</span>':''))+
     '</div>'+
     '<div class="tabs">'+filters.map(([k,label])=>'<button data-lvfilter="'+k+'" class="'+(leaveStatusFilter===k?'active':'')+'">'+label+' ('+count(k)+')</button>').join('')+'</div>'+
@@ -3936,7 +3996,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
       const l = LEAVES.find(l=>l.id===btn.dataset.approve);
       if(!l || l.status!=='Pending') return;
       btn.disabled = true;
-      if(l.type==='CL'){
+      if(l.type==='CL' || l.type===COMP_OFF_TYPE){
         // keep the day as it is now, so a later withdrawal can put it back
         let rec = (ATTENDANCE[l.empNo] || {records:[]}).records.find(r=>r.date===l.date) || null;
         let known = true;
@@ -3959,6 +4019,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     });
     body.querySelectorAll('[data-revoke]').forEach(btn=> btn.onclick = ()=> revokeLeave(LEAVES.find(l=>l.id===btn.dataset.revoke), btn));
     document.getElementById('alAddBtn').onclick = ()=> openApprovedLeaveDialog(scopedIds);
+    document.getElementById('coBtn').onclick = ()=> openCompOffDialog(scopedIds);
   }
   async function revokeLeave(l, btn){
     if(!l) return;
@@ -3969,14 +4030,16 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     try{ locked = await env.cycleFinalized(l.date); }catch(e){ /* the database checks again when it saves */ }
     if(locked){ alert('Salary for the pay cycle containing '+fmtDate(l.date)+' is finalized. Reopen that cycle on the Salary tab, then withdraw the approval.'); return; }
     const s = findStaff(l.empNo);
-    const what = l.type===MANAGER_WO ? 'Week off' : l.type===APPROVED_LEAVE ? 'Approved leave' : l.type==='CL' ? 'Casual Leave' : 'Permission'+(l.hours ? ' ('+l.hours+'h)' : '');
-    const effect = l.type===MANAGER_WO ? 'The week off set for that day is removed, so the day counts as before (Absent, unless it is their usual weekly off).' : l.type===APPROVED_LEAVE ? 'That day goes back to how it was before the leave was set (Absent), so CL or loss of pay applies again.' : l.type==='CL' ? 'That day goes back to its attendance before the leave was approved, and the CL is given back.'
+    const what = l.type==='CL' ? 'Casual Leave' : leaveTypeLabel(l.type, l)+(l.type==='Permission' && l.hours ? ' ('+l.hours+'h)' : '');
+    const effect = l.type===HALF_DAY ? 'The day counts as a full working day again (no ½ CL); lateness is counted from the shift start.'
+      : l.type===COMP_OFF_TYPE ? 'That day goes back to how it was before the comp-off was approved, and the comp-off day is free again.'
+      : l.type===MANAGER_WO ? 'The week off set for that day is removed, so the day counts as before (Absent, unless it is their usual weekly off).' : l.type===APPROVED_LEAVE ? 'That day goes back to how it was before the leave was set (Absent), so CL or loss of pay applies again.' : l.type==='CL' ? 'That day goes back to its attendance before the leave was approved, and the CL is given back.'
       : 'The permission will no longer cover lateness on that day.';
     const reason = prompt('Withdraw the approved '+what+' for '+(s ? s.name : l.empNo)+' on '+fmtDate(l.date)+'?\n\n'+effect+'\n\nReason (shown to the staff member):', '');
     if(reason===null) return;
     if(btn) btn.disabled = true;
     let note = '';
-    if(l.type==='CL' || l.type===APPROVED_LEAVE){
+    if(l.type==='CL' || l.type===APPROVED_LEAVE || l.type===COMP_OFF_TYPE){
       let current = (ATTENDANCE[l.empNo] || {records:[]}).records.find(r=>r.date===l.date) || null;
       try{
         if(!current && (l.date < env.cycle.start || l.date > env.cycle.end)) current = (await env.existingAttendance([l.empNo], l.date, l.date))[0] || null;
@@ -4005,11 +4068,90 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     renderAdminLeave();
     alert('Approval withdrawn.'+(note ? ' '+note : ''));
   }
+  function openCompOffDialog(scopedIds){
+    const modalRoot = document.getElementById('modalRoot');
+    const people = [...scopedIds].map(id=>findStaff(id)).filter(Boolean).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+    const by = currentAdminAccount ? currentAdminAccount.name : '';
+    const kindLabel = {double:'Double shift', holiday:'Worked on a holiday', grant:'Given by HR'};
+    const draw = (msg, isErr)=>{
+      const cand = [];
+      people.forEach(s=>{
+        const r = computeCycle(s.empNo);
+        if(!r || r.frozen) return;
+        r.rows.forEach(row=>{
+          const given = COMP_OFF.some(c=>c.empNo===s.empNo && c.earnedOn===row.date && c.kind!=='grant');
+          if(given) return;
+          if(row.extraDays>0) cand.push({s, date: row.date, kind:'double', what:'Double shift'+(row.shift ? ' ('+row.shift.name+')' : '')+' — comp-off instead of the extra day\'s pay'});
+          else if(row.holidayWorked) cand.push({s, date: row.date, kind:'holiday', what:'Worked on a holiday'});
+        });
+      });
+      const withDays = people.filter(s=> COMP_OFF.some(c=>c.empNo===s.empNo) || LEAVES.some(l=>l.empNo===s.empNo && l.type===COMP_OFF_TYPE));
+      modalRoot.innerHTML = ''+
+      '<div class="modal-back" id="modalBack"><div class="modal" style="max-width:820px;">'+
+        '<div class="modal-head"><h3 style="font-size:15px;">Comp-off</h3><button class="closebtn" id="modalClose">✕</button></div>'+
+        '<div class="modal-body">'+
+          (msg ? '<div class="'+(isErr?'error-text':'ns-bulk-panel')+'" style="margin-bottom:10px;">'+escapeHTML(msg)+'</div>' : '')+
+          '<div class="hint" style="margin-bottom:10px;">A comp-off day is valid for '+COMP_OFF_VALID+' days. Staff use it with Apply → Comp-off; the day is paid and does not use CL. A double shift given as comp-off is not paid as an extra day.</div>'+
+          '<div class="section-title">Can earn comp-off this pay cycle ('+cand.length+')</div>'+
+          (cand.length ? '<div class="tbl-scroll" style="max-height:240px;"><table class="narrow"><thead><tr><th>Staff</th><th>Date</th><th>Why</th><th></th></tr></thead><tbody>'+
+            cand.map((c,i)=>'<tr><td>'+escapeHTML(c.s.name)+' <span class="mono hint" style="margin:0;">'+escapeHTML(c.s.empNo)+'</span></td><td class="mono">'+fmtDate(c.date)+'</td><td>'+escapeHTML(c.what)+'</td>'+
+              '<td><button class="btn sm" data-co-give="'+i+'">Give comp-off</button></td></tr>').join('')+'</tbody></table></div>'
+            : '<div class="note">No planned double shifts or holiday work without comp-off in this pay cycle.</div>')+
+          '<div class="section-title" style="margin-top:14px;">Give comp-off (e.g. pending leave)</div>'+
+          '<div class="form-grid">'+
+            '<div class="form-row"><label>Staff</label><select id="coStaff"><option value="">Select…</option>'+people.map(s=>'<option value="'+escapeAttr(s.empNo)+'">'+escapeHTML(s.name)+' ('+escapeHTML(s.empNo)+')</option>').join('')+'</select></div>'+
+            '<div class="form-row"><label>Days</label><select id="coDays"><option value="1">1</option><option value="0.5">½</option><option value="2">2</option><option value="3">3</option></select></div>'+
+            '<div class="form-row"><label>Earned on</label><input id="coDate" type="date" value="'+todayISO()+'" max="'+todayISO()+'"></div>'+
+            '<div class="form-row"><label>Reason</label><input id="coReason" value="Pending leave"></div>'+
+          '</div>'+
+          '<button class="btn sm" id="coGrant">Give comp-off</button>'+
+          '<div class="section-title" style="margin-top:14px;">Comp-off days</div>'+
+          (withDays.length ? '<div class="tbl-scroll" style="max-height:260px;"><table class="narrow"><thead><tr><th>Staff</th><th>Available</th><th>Earned</th><th>Why</th><th>Days</th><th>Left</th><th>Expires</th><th></th></tr></thead><tbody>'+
+            withDays.map(s=>{
+              const b = compOffFor(s.empNo);
+              const cs = b.credits.length ? b.credits : [null];
+              return cs.map((c,j)=>'<tr>'+
+                (j===0 ? '<td rowspan="'+cs.length+'">'+escapeHTML(s.name)+'</td><td rowspan="'+cs.length+'" class="mono"><b>'+fmtDays(b.available)+'</b>'+(b.unmatched.length ? ' <span class="late-flag">'+b.unmatched.length+' request(s) without a day</span>' : '')+'</td>' : '')+
+                (c ? '<td class="mono">'+fmtDate(c.earnedOn)+'</td><td>'+escapeHTML(kindLabel[c.kind]||c.kind)+(c.reason && c.reason!==kindLabel[c.kind] ? ' <span class="hint" style="margin:0;">'+escapeHTML(c.reason)+'</span>' : '')+'</td>'+
+                  '<td class="mono">'+fmtDays(c.days)+'</td><td class="mono">'+fmtDays(c.left)+'</td><td class="mono'+(c.expiresOn<todayISO()?' late-flag':'')+'">'+fmtDate(c.expiresOn)+'</td>'+
+                  '<td>'+(c.left===c.days ? '<button class="iconbtn danger" data-co-remove="'+c.id+'">Remove</button>' : '')+'</td>'
+                : '<td colspan="6" class="note">No comp-off days.</td>')+
+              '</tr>').join('');
+            }).join('')+'</tbody></table></div>' : '<div class="note">No comp-off days yet.</div>')+
+        '</div>'+
+      '</div></div>';
+      const close = ()=>{ modalRoot.innerHTML=''; renderAdminLeave(); };
+      document.getElementById('modalClose').onclick = close;
+      document.getElementById('modalBack').addEventListener('click', e=>{ if(e.target.id==='modalBack') close(); });
+      const save = async (rec, btn)=>{
+        if(btn) btn.disabled = true;
+        try{ await env.addCompOff(Object.assign({createdBy: by, expiresOn: compOffExpiry(rec.earnedOn)}, rec)); draw('Comp-off given: '+fmtDays(rec.days)+' day for '+(findStaff(rec.empNo)||{}).name+'.'); }
+        catch(e){ draw('Could not save: '+((e && e.message) || e), true); }
+      };
+      modalRoot.querySelectorAll('[data-co-give]').forEach(b=> b.onclick = ()=>{
+        const c = cand[Number(b.dataset.coGive)];
+        if(c) save({empNo: c.s.empNo, earnedOn: c.date, kind: c.kind, days: 1, reason: c.kind==='double' ? 'Double shift' : 'Worked on a holiday'}, b);
+      });
+      document.getElementById('coGrant').onclick = (ev)=>{
+        const empNo = document.getElementById('coStaff').value, date = document.getElementById('coDate').value;
+        if(!empNo){ draw('Select the staff member.', true); return; }
+        if(!date){ draw('Enter the date it was earned.', true); return; }
+        save({empNo, earnedOn: date, kind: 'grant', days: parseFloat(document.getElementById('coDays').value)||1, reason: document.getElementById('coReason').value.trim() || 'Given by HR'}, ev.target);
+      };
+      modalRoot.querySelectorAll('[data-co-remove]').forEach(b=> b.onclick = async ()=>{
+        if(!confirm('Remove this comp-off day?')) return;
+        b.disabled = true;
+        try{ await env.removeCompOff(Number(b.dataset.coRemove)); draw('Comp-off day removed.'); }
+        catch(e){ draw('Could not remove: '+((e && e.message) || e), true); }
+      });
+    };
+    draw();
+  }
   function applyApprovedLeaveToAttendance(l){
     // Only CL changes the payroll calculation directly (the day is excused).
     // Permission usage is already derived automatically from that day's actual
     // punch times in computeCycle, so an approved Permission request is informational.
-    if(l.type!=='CL' && l.type!==APPROVED_LEAVE) return;
+    if(l.type!=='CL' && l.type!==APPROVED_LEAVE && l.type!==COMP_OFF_TYPE) return;
     const att = ATTENDANCE[l.empNo];
     if(!att) return;
     const rec = att.records.find(r=>r.date===l.date);

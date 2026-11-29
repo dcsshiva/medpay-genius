@@ -20,7 +20,7 @@ export function addDays(iso, n) {
 export function dayPlan(staff, date, { roster = {}, holidays = [], leaves = [] } = {}) {
   const h = holidays.find(x => x.date === date && !x.suspended);
   if (h) return { date, kind: 'holiday', holiday: h.name, planned: true };
-  const l = leaves.find(x => x.empNo === staff.empNo && x.date === date && x.status === 'Approved' && x.type !== 'Permission');
+  const l = leaves.find(x => x.empNo === staff.empNo && x.date === date && x.status === 'Approved' && x.type !== 'Permission' && x.type !== 'HD'); // a half-day leave is still a working day
   if (l && l.type !== 'WO') return { date, kind: 'leave', leaveType: l.type, planned: true };
   const key = staff.empNo + '|' + date;
   const planned = Object.prototype.hasOwnProperty.call(roster, key);

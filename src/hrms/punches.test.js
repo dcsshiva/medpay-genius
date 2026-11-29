@@ -247,3 +247,25 @@ test('double shifts across midnight: AS + NS from a 13:00 punch, NS + MS closed 
   assert.equal(plain[0].out, undefined);
   assert.equal(plain[1].status, 'P');
 });
+
+test('nights back to back with no lone evening punch (Vignesh Kumar, 22–26 Nov): morning + evening days are re-read when a night is planned', async () => {
+  const { shiftContext } = await import('./punches.js');
+  const shifts = [
+    { code: 'S11', name: 'MORNING SHIFT 2', start: '08:00', end: '15:00' },
+    { code: 'S12', name: 'AFTERNOON SHIFT 2', start: '14:00', end: '21:00' },
+    { code: 'S13', name: 'NIGHT SHIFT 2', start: '20:00', end: '08:00' },
+  ];
+  const recs = [r('2026-11-22', 'P', '08:14', '19:56'), r('2026-11-23', 'P', '08:20', '20:09'), r('2026-11-24', 'P', '08:13', '20:03'),
+    r('2026-11-25', 'P', '08:21', '20:12'), r('2026-11-26', 'P', '09:09'), r('2026-11-27', 'P', '13:56', '21:31')];
+  const plan = { '2026-11-22': 'S13', '2026-11-23': 'S13', '2026-11-24': 'S13', '2026-11-25': 'S13', '2026-11-26': 'WO', '2026-11-27': 'S12' };
+  const out = normalizePunches(recs, { plan, ...shiftContext({ shiftCode: 'S11' }, shifts) });
+  assert.deepEqual(brief(out), ['22 P 19:56-08:20', '23 P 20:09-08:13', '24 P 20:03-08:21', '25 P 20:12-09:09', '26 WO ---', '27 P 13:56-21:31']);
+  // the new pay cycle loaded from the day before still closes the 25th night with the 26th morning punch
+  assert.deepEqual(brief(normalizePunches(recs.slice(3), { plan, ...shiftContext({ shiftCode: 'S11' }, shifts) })), ['25 P 20:12-09:09', '26 WO ---', '27 P 13:56-21:31']);
+  // a long day shift (no night planned) is left alone
+  const day = normalizePunches([r('2026-11-22', 'P', '08:14', '19:56')], { plan: { '2026-11-22': 'S11' }, ...shiftContext({ shiftCode: 'S11' }, shifts) });
+  assert.deepEqual(brief(day), ['22 P 08:14-19:56']);
+  // nothing planned: only staff whose Staff Master shift is a night shift
+  assert.deepEqual(brief(normalizePunches([r('2026-11-22', 'P', '08:14', '19:56')], shiftContext({ shiftCode: 'S11' }, shifts))), ['22 P 08:14-19:56']);
+  assert.deepEqual(brief(normalizePunches([r('2026-11-22', 'P', '08:14', '19:56')], shiftContext({ shiftCode: 'S13' }, shifts))), ['22 P 19:56--']);
+});
