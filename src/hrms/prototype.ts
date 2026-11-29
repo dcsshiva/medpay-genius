@@ -960,7 +960,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
           '<option value="ALL" '+(adminUnitFilter==='ALL'?'selected':'')+'>All units</option>'+
           UNITS.map(u=>'<option value="'+u.code+'" '+(adminUnitFilter===u.code?'selected':'')+'>'+u.name+'</option>').join('')+
         '</select>' : '')+
-        (role==='admin' ? '<button class="iconbtn notif-bell" id="adminBellBtn" title="Notifications">&#128276;<span class="notif-count" id="adminBellCount" hidden></span></button>' : '')+
+        ((role==='admin' || role==='manager') ? '<button class="iconbtn notif-bell" id="adminBellBtn" title="Notifications">&#128276;<span class="notif-count" id="adminBellCount" hidden></span></button>' : '')+
       (role==='admin' ? '<button class="iconbtn" id="adminAppLinkBtn" title="Link and QR code for staff to install the app">App link · QR</button>' : '')+
       '<button class="iconbtn" id="adminChangePwBtn">Change password</button>'+
         '<button class="iconbtn" id="adminLogoutBtn">Sign out</button>'+
