@@ -81,6 +81,7 @@ export const TA = {
 };
 
 const PATTERNS = [
+  [/^Your comp-off day can be used from (.+) until it expires — choose a date in that range\.$/, (m) => `உங்கள் மாற்று விடுப்பு நாளை ${m[1]} முதல் காலாவதியாகும் வரை பயன்படுத்தலாம் — அந்த இடைவெளியில் ஒரு தேதியைத் தேர்வு செய்யவும்.`],
   [/^Open \((\d+)\)$/, (m) => `திறந்தவை (${m[1]})`],
   [/^Comp-off \(([\d½.]+) days? available\)$/, (m) => `மாற்று விடுப்பு (${m[1]} நாள் இருப்பு)`],
   [/^Half-day leave \((first|second) half\)$/, (m) => `அரை நாள் விடுப்பு (${m[1] === 'first' ? 'முதல்' : 'இரண்டாம்'} பாதி)`],

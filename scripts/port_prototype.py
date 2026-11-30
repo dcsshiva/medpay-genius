@@ -3994,7 +3994,15 @@ rep2("""    document.getElementById('lvType').onchange = (e)=> document.getEleme
     };""")
 rep2("""      if(type==='Permission') rec.hours = parseInt(document.getElementById('lvHours').value)||1;""", """      if(type==='Permission') rec.hours = parseInt(document.getElementById('lvHours').value)||1;
       if(type===HALF_DAY) rec.half = document.getElementById('lvHalf').value;
-      if(type===COMP_OFF_TYPE && compOffFor(empNo).available < 1){ err.textContent = 'No comp-off day available.'; return; }""")
+      if(type===COMP_OFF_TYPE){
+        if(compOffFor(empNo).available < 1){ err.textContent = 'No comp-off day available.'; return; }
+        const chk = compOffBalance(COMP_OFF.filter(c=>c.empNo===empNo), LEAVES.filter(l=>l.empNo===empNo && l.type===COMP_OFF_TYPE).concat([rec]), todayISO());
+        if(chk.unmatched.includes(rec.id)){
+          const firstDay = chk.credits.filter(c=>c.left>0 && c.expiresOn>=todayISO()).map(c=>c.earnedOn).sort()[0];
+          err.textContent = 'Your comp-off day can be used from '+(firstDay ? fmtDate(firstDay) : 'the day it was earned')+' until it expires — choose a date in that range.';
+          return;
+        }
+      }""")
 # staff leave page
 rep2("""          stat('Permission remaining', fmtMin(result.summary.permissionRemaining)+' / '+fmtMin(result.summary.monthlyPermissionMin), 'teal')+
         '</div>'+""", """          stat('Permission remaining', fmtMin(result.summary.permissionRemaining)+' / '+fmtMin(result.summary.monthlyPermissionMin), 'teal')+
@@ -4012,7 +4020,9 @@ rep2("""      '<button class="btn sm" id="alAddBtn" title="Turn an absence of yo
 rep2("""    document.getElementById('alAddBtn').onclick = ()=> openApprovedLeaveDialog(scopedIds);""",
      """    document.getElementById('alAddBtn').onclick = ()=> openApprovedLeaveDialog(scopedIds);
     document.getElementById('coBtn').onclick = ()=> openCompOffDialog(scopedIds);""")
-rep2("""  function applyApprovedLeaveToAttendance(l){""", """  function openCompOffDialog(scopedIds){
+rep2("""  function applyApprovedLeaveToAttendance(l){""", """  /* "Tue, 01 Dec 2026" — phones show a date box in the phone's own order (12/01/2026 = 1 Dec on US-English phones) */
+  function fmtDateLong(iso){ return new Date(iso+'T00:00:00').toLocaleDateString('en-IN', {weekday:'short', day:'2-digit', month:'short', year:'numeric'}); }
+  function openCompOffDialog(scopedIds){
     const modalRoot = document.getElementById('modalRoot');
     const people = [...scopedIds].map(id=>findStaff(id)).filter(Boolean).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
     const by = currentAdminAccount ? currentAdminAccount.name : '';
@@ -4045,7 +4055,7 @@ rep2("""  function applyApprovedLeaveToAttendance(l){""", """  function openComp
           '<div class="form-grid">'+
             '<div class="form-row"><label>Staff</label><select id="coStaff"><option value="">Select…</option>'+people.map(s=>'<option value="'+escapeAttr(s.empNo)+'">'+escapeHTML(s.name)+' ('+escapeHTML(s.empNo)+')</option>').join('')+'</select></div>'+
             '<div class="form-row"><label>Days</label><select id="coDays"><option value="1">1</option><option value="0.5">½</option><option value="2">2</option><option value="3">3</option></select></div>'+
-            '<div class="form-row"><label>Earned on</label><input id="coDate" type="date" value="'+todayISO()+'" max="'+todayISO()+'"></div>'+
+            '<div class="form-row"><label>Earned on <span class="hint" id="coDateWords" style="margin:0;font-weight:600;"></span></label><input id="coDate" type="date" value="'+todayISO()+'" min="'+addDaysISO(todayISO(), -COMP_OFF_VALID)+'" max="'+addDaysISO(todayISO(), 62)+'"></div>'+
             '<div class="form-row"><label>Reason</label><input id="coReason" value="Pending leave"></div>'+
           '</div>'+
           '<button class="btn sm" id="coGrant">Give comp-off</button>'+
@@ -4072,12 +4082,16 @@ rep2("""  function applyApprovedLeaveToAttendance(l){""", """  function openComp
         try{ await env.addCompOff(Object.assign({createdBy: by, expiresOn: compOffExpiry(rec.earnedOn)}, rec)); draw('Comp-off given: '+fmtDays(rec.days)+' day for '+(findStaff(rec.empNo)||{}).name+'.'); }
         catch(e){ draw('Could not save: '+((e && e.message) || e), true); }
       };
+      { const di = document.getElementById('coDate'), dw = document.getElementById('coDateWords');
+        const paint = ()=>{ dw.textContent = di.value ? '· '+fmtDateLong(di.value) : ''; };
+        di.addEventListener('input', paint); di.addEventListener('change', paint); paint(); }
       modalRoot.querySelectorAll('[data-co-give]').forEach(b=> b.onclick = ()=>{
         const c = cand[Number(b.dataset.coGive)];
         if(c) save({empNo: c.s.empNo, earnedOn: c.date, kind: c.kind, days: 1, reason: c.kind==='double' ? 'Double shift' : 'Worked on a holiday'}, b);
       });
       document.getElementById('coGrant').onclick = (ev)=>{
         const empNo = document.getElementById('coStaff').value, date = document.getElementById('coDate').value;
+        if(date && (date < addDaysISO(todayISO(), -COMP_OFF_VALID) || date > addDaysISO(todayISO(), 62))){ draw('The date can be from '+fmtDateLong(addDaysISO(todayISO(), -COMP_OFF_VALID))+' to '+fmtDateLong(addDaysISO(todayISO(), 62))+'.', true); return; }
         if(!empNo){ draw('Select the staff member.', true); return; }
         if(!date){ draw('Enter the date it was earned.', true); return; }
         save({empNo, earnedOn: date, kind: 'grant', days: parseFloat(document.getElementById('coDays').value)||1, reason: document.getElementById('coReason').value.trim() || 'Given by HR'}, ev.target);
