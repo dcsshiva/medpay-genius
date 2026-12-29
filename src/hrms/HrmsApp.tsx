@@ -184,6 +184,7 @@ export default function HrmsApp() {
 
     const onSignedOut = () => {
       disposeOverlay?.();
+      store.forgetPersonal(); // the person's own data leaves the device (shared lists stay)
       signedInUid = null;
       if (sessionChannel) { supabase.removeChannel(sessionChannel); sessionChannel = null; }
       store.clear();
