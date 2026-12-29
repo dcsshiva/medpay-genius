@@ -274,6 +274,13 @@
       "when": 1789865848547,
       "tag": "0038_hr_notifications_staff",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1789865849547,
+      "tag": "0039_hr_personal_stamps",
+      "breakpoints": true
     }
   ]
 }

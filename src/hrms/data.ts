@@ -2,6 +2,7 @@ import { supabase } from '@/integrations/supabase/client';
 import type { HrCycle, HrData, HrWho } from './types';
 import { manageLogin } from './auth';
 import { cacheKey, useCached, listsChanged, previousCycleStart } from './listCache.js';
+import { personalAllowed, entryKey, stampOf, canReuse, mergePersonal } from './personalCache.js';
 
 /**
  * Live data layer for the ported prototype.
@@ -227,6 +228,9 @@ export function createStore() {
   let cache: any = null;
   let fresh: Record<string, any> = {};
   let leavesFrom = '';
+  // staff and reporting managers: their own data on the device, reused while hr_my_stamps says it is unchanged
+  let myStamps: Record<string, string> | null = null;
+  let freshMine: Record<string, { stamp: string; rows: any }> = {};
 
   const replaceArray = (arr: any[], items: any[]) => { arr.splice(0, arr.length, ...items); };
   const replaceObject = (obj: Record<string, any>, next: Record<string, any>) => {
@@ -255,7 +259,39 @@ export function createStore() {
     cacheId = cacheKey(uid, user.role, appVersion);
     cache = readCache(cacheId);
     fresh = {};
-    versions = await fetchVersions();
+    freshMine = {};
+    const personal = personalAllowed(user.role);
+    [versions, myStamps] = await Promise.all([fetchVersions(), personal ? fetchMyStamps() : Promise.resolve(null)]);
+  }
+  async function fetchMyStamps(): Promise<Record<string, string> | null> {
+    try {
+      const { data: v, error } = await (db as any).rpc('hr_my_stamps');
+      return error || !v ? null : v;
+    } catch { return null; }
+  }
+  /** one kind of the person's own data: from the device while its server stamp is unchanged, else downloaded */
+  async function mine<T>(kind: string, variant: string, load: () => Promise<T>): Promise<T> {
+    if (!who || !personalAllowed(who.role) || !myStamps) return load();
+    // a manager's team can change (someone moves to another manager): any staff-list change starts their copy afresh
+    const team = who.role === 'manager' ? `~${(versions && versions['hr_staff']) || ''}` : '';
+    const key = entryKey(kind, variant + team);
+    const entry = cache && cache.mine ? cache.mine[key] : undefined;
+    if (canReuse(entry, myStamps, kind)) return entry.rows as T;
+    const stamp = stampOf(myStamps, kind); // taken before the download, so a later change always shows as new
+    const rows = await load();
+    freshMine[key] = { stamp, rows };
+    return rows;
+  }
+  /** signing out: the person's own data leaves the device (the shared lists stay) */
+  function forgetPersonal() {
+    try {
+      if (cacheId) {
+        const c = readCache(cacheId);
+        if (c && c.mine) { delete c.mine; localStorage.setItem(cacheId, JSON.stringify(c)); }
+      }
+    } catch { /* storage blocked */ }
+    if (cache) delete cache.mine;
+    myStamps = null; freshMine = {};
   }
   async function fetchVersions(): Promise<Record<string, string> | null> {
     try {
@@ -274,7 +310,12 @@ export function createStore() {
     if (!cacheId || !versions) return;
     const lists = { ...((cache && cache.lists) || {}) };
     for (const k of Object.keys(fresh)) lists[k] = fresh[k];
-    cache = { versions, lists };
+    let minePart = (cache && cache.mine) || undefined;
+    if (who && personalAllowed(who.role) && Object.keys(freshMine).length) {
+      minePart = mergePersonal(minePart, freshMine) || undefined;
+      freshMine = {};
+    }
+    cache = { versions, lists, ...(minePart ? { mine: minePart } : {}) };
     writeCache(cacheId, cache);
   }
 
@@ -293,8 +334,8 @@ export function createStore() {
     // shift. Pay-cycle figures still count only the cycle's own days.
     const from = shiftDay(cycle.start, -1), to = shiftDay(cycle.end, 1);
     const [att, roster] = await Promise.all([
-      fetchAll(() => db.from('hr_attendance').select('*').gte('date', from).lte('date', to).order('emp_no').order('date'), pages),
-      fetchAll(() => db.from('hr_roster').select('*').gte('date', from).lte('date', to).order('emp_no').order('date'), pages),
+      mine('attendance', `${from}_${to}`, () => fetchAll(() => db.from('hr_attendance').select('*').gte('date', from).lte('date', to).order('emp_no').order('date'), pages)),
+      mine('roster', `${from}_${to}`, () => fetchAll(() => db.from('hr_roster').select('*').gte('date', from).lte('date', to).order('emp_no').order('date'), pages)),
       ensureLeavesFrom(cycle),
     ]);
     const attendance: HrData['ATTENDANCE'] = {};
@@ -312,20 +353,21 @@ export function createStore() {
     replaceObject(data.ROSTER, ros);
     takeSnapshot(['attendance', 'roster']);
     await loadPayroll(cycle);
+    saveCache();
   }
 
   // ─────────────── Phase 2: finalized (locked) pay cycles ───────────────
   async function loadPayroll(cycle: HrCycle) {
     // Cycle totals are admin/manager only; staff learn finalized status from a narrow function.
     const manages = who?.role === 'admin' || who?.role === 'manager';
-    const runQuery = manages
+    const runQuery = () => manages
       ? db.from('hr_payroll_runs').select('*').eq('cycle_key', cycle.key).maybeSingle()
       : db.rpc('hr_payroll_run_status', { _cycle_key: cycle.key })
           .then((r: any) => ({ data: (Array.isArray(r.data) ? r.data[0] : r.data) || null }));
-    const [{ data: run }, slips] = await Promise.all([
-      runQuery,
+    const [{ data: run }, slips] = await mine('payroll', cycle.key, () => Promise.all([
+      runQuery(),
       fetchAll(() => db.from('hr_payslips').select('emp_no, summary, rows').eq('cycle_key', cycle.key).order('emp_no')),
-    ]).catch(() => [{ data: null }, []] as any);
+    ]).catch(() => [{ data: null }, []] as any));
     data.PAYROLL.run = run || null;
     const map: Record<string, any> = {};
     if (run) (slips || []).forEach((p: any) => { map[p.emp_no] = { summary: p.summary, rows: p.rows }; });
@@ -414,8 +456,8 @@ export function createStore() {
       list('shifts', () => fetchAll(() => db.from('hr_shifts').select('*').order('sort_order').order('code'))),
       list('holidays', () => fetchAll(() => db.from('hr_holidays').select('*').order('date'))),
       list('templates', () => fetchAll(() => db.from('hr_task_templates').select('*').order('sort_order').order('id'))),
-      fetchAll(() => db.from('hr_tasks').select('*').order('id')),
-      fetchLeaves(leavesFrom),
+      mine('tasks', '', () => fetchAll(() => db.from('hr_tasks').select('*').order('id'))),
+      mine('leaves', leavesFrom, () => fetchLeaves(leavesFrom)),
     ]);
     await loadCompOff();
     if (!fresh.settings && !useCached(cache, versions, 'settings')) await loadSettings(); // normally loaded already (pay-cycle start day)
@@ -430,9 +472,9 @@ export function createStore() {
       // (a manager: their reports and themselves; staff: their own row)
       const [dir, full] = await Promise.all([
         list('directory', () => fetchAll(() => db.from('hr_staff_directory').select('*').order('db_ref'))),
-        manages
+        mine('staff', '', () => manages
           ? fetchAll(() => db.from('hr_staff').select('*').eq('active', true).order('db_ref'))
-          : fetchAll(() => db.from('hr_staff').select('*').eq('emp_no', user.empNo || '')),
+          : fetchAll(() => db.from('hr_staff').select('*').eq('emp_no', user.empNo || ''))),
       ]);
       const own = new Map(full.map((r: any) => [r.emp_no, r]));
       staffRows = dir.map((r: any) => own.get(r.emp_no) || r);
@@ -458,7 +500,7 @@ export function createStore() {
   /** comp-off days earned (RLS: administrators all, managers their staff, staff their own); expired ones older than a year are not needed */
   async function loadCompOff() {
     const since = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10);
-    const rows = await fetchAll(() => db.from('hr_comp_off').select('*').gte('expires_on', since).order('earned_on')).catch(() => []);
+    const rows = await mine('compoff', '', () => fetchAll(() => db.from('hr_comp_off').select('*').gte('expires_on', since).order('earned_on')).catch(() => []));
     replaceArray(data.COMP_OFF, rows.map(compOffFromRow));
   }
   async function addCompOff(rec: { empNo: string; earnedOn: string; kind: string; days: number; reason: string; expiresOn: string; createdBy: string }) {
@@ -506,15 +548,17 @@ export function createStore() {
   async function refreshLive(cycle: HrCycle): Promise<boolean> {
     if (!who || hasPendingChanges()) return false;
     const before = versions;
-    const now = await fetchVersions();
+    const [now, stampsNow] = await Promise.all([fetchVersions(), personalAllowed(who.role) ? fetchMyStamps() : Promise.resolve(null)]);
+    myStamps = stampsNow;
     if (listsChanged(before, now)) {
       versions = now; fresh = {};
       await loadAll(who, cycle);
       return true;
     }
+    const lf = leavesFrom || previousCycleStart(cycle.start);
     const [tasks, leaves] = await Promise.all([
-      fetchAll(() => db.from('hr_tasks').select('*').order('id')),
-      fetchLeaves(leavesFrom || previousCycleStart(cycle.start)),
+      mine('tasks', '', () => fetchAll(() => db.from('hr_tasks').select('*').order('id'))),
+      mine('leaves', lf, () => fetchLeaves(lf)),
     ]);
     if (hasPendingChanges()) return false; // an edit started while loading: keep it, try next time
     replaceArray(data.TASKS, tasks.map(taskFromRow));
@@ -704,7 +748,7 @@ export function createStore() {
   async function loadWeeklyOffChanges() {
     let rows: { emp_no: string; effective_from: string; days: string }[] = [];
     try {
-      rows = await fetchAll(() => db.from('hr_weekly_off').select('emp_no, effective_from, days').order('emp_no').order('effective_from'));
+      rows = await mine('weeklyoff', '', () => fetchAll(() => db.from('hr_weekly_off').select('emp_no, effective_from, days').order('emp_no').order('effective_from')));
     } catch { rows = []; } // before migration 0024: Staff Master weekly offs only
     const by = new Map<string, { from: string; days: string }[]>();
     rows.forEach(r => { const l = by.get(r.emp_no) || []; l.push({ from: r.effective_from, days: r.days || '' }); by.set(r.emp_no, l); });
@@ -745,7 +789,8 @@ export function createStore() {
 
   /** The bell in the admin header: notifications sent to the signed-in administrator (RLS: own only) */
   async function loadNotifications() {
-    const rows = await fetchAll(() => db.from('hr_notifications').select('id,title,message,steps,items,screen,created_by,created_at,read_at,done_at,done_by,files').order('created_at', { ascending: false }).order('id', { ascending: false }));
+    const rows = await mine('notifications', '', () => fetchAll(() => db.from('hr_notifications').select('id,title,message,steps,items,screen,created_by,created_at,read_at,done_at,done_by,files').order('created_at', { ascending: false }).order('id', { ascending: false })));
+    saveCache();
     return rows.map((r: any) => ({
       id: r.id, title: r.title, message: r.message || '', steps: r.steps || [], items: r.items || [],
       screen: r.screen || '', createdBy: r.created_by || '', createdAt: r.created_at,
@@ -800,7 +845,7 @@ export function createStore() {
   }
 
   return {
-    data, clear, prepare, loadAll, loadCycleRows, loadSettings, refreshLive, sync, tempId, hasPendingChanges,
+    data, clear, prepare, forgetPersonal, loadAll, loadCycleRows, loadSettings, refreshLive, sync, tempId, hasPendingChanges,
     finalizeCycle, reopenCycle, loadTrends, rosterMeta, applyRosterPlan, setAttendanceDay, cycleFinalized, logImport, importLog, setWeeklyOff, removeWeeklyOff, loadNotifications, updateNotification, notificationFile, sendNotifications, addCompOff, removeCompOff, get who() { return who; },
   };
 }

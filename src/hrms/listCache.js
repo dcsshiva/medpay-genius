@@ -4,7 +4,8 @@
  *  • Shared lists that rarely change (units, departments, designations, shifts, holidays, task
  *    templates, payroll settings, the staff name list) are kept on the device. One small call
  *    (hr_data_version_stamps, migration 0029) says when each last changed; only changed lists are
- *    downloaded again. Full staff records (salary, bank details) are never kept on the device.
+ *    downloaded again. Full staff records of other people are not kept here; a staff member's or reporting
+ *    manager's own data is kept separately by personalCache.js and removed on sign-out.
  *  • Leave requests: from the start of the previous pay cycle, plus anything still pending — not
  *    the whole history. Older cycles add their leave when they are opened.
  *  • Coming back to the app after a while refreshes the day-to-day data only.
