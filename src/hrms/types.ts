@@ -109,6 +109,10 @@ export interface HrEnv {
   logReportUse(u: { report: string; action: 'open' | 'download'; userName: string; role: string; cycleKey: string; scope: string; staffCount: number; fileName?: string }): Promise<void>;
   /** who used a report (administrators only), newest first */
   reportUsage(report: string): Promise<{ action: string; email: string; name: string; role: string; cycleKey: string; scope: string; staffCount: number | null; fileName: string; at: string }[]>;
+  /** records a screen being opened (usage report) */
+  logScreen(screen: string): Promise<void>;
+  /** Login & usage report (administrators only) */
+  loginReport(from: string, to: string): Promise<{ people: any[]; logins: any[]; screens: any[] }>;
   /** an attached file's contents (base64) */
   notificationFile(id: number, index: number): Promise<string>;
   /** comp-off days earned: add (administrator / reporting manager) and remove */

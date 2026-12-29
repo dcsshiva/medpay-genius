@@ -288,6 +288,13 @@
       "when": 1789865850547,
       "tag": "0040_hr_report_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1789865851547,
+      "tag": "0041_hr_login_audit",
+      "breakpoints": true
     }
   ]
 }

@@ -313,6 +313,8 @@ export default function HrmsApp() {
       sendNotifications: (list) => store.sendNotifications(list),
       logReportUse: (u) => store.logReportUse(u),
       reportUsage: (report: string) => store.reportUsage(report),
+      logScreen: (screen: string) => store.logScreen(screen),
+      loginReport: (from: string, to: string) => store.loginReport(from, to),
       addCompOff: (rec) => store.addCompOff(rec),
       removeCompOff: (id: number) => store.removeCompOff(id),
       setWeeklyOff: (empNo: string, days: string, from: string) => store.setWeeklyOff(empNo, days, from),

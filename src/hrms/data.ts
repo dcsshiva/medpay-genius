@@ -807,6 +807,16 @@ export function createStore() {
       });
     } catch { /* before migration 0040, or offline: the report still works */ }
   }
+  /** records a screen being opened (once per app load per screen per day — the caller dedupes); never blocks */
+  async function logScreen(screen: string) {
+    try { await (db as any).rpc('hr_log_screen', { _screen: screen }); } catch { /* before migration 0041 or offline */ }
+  }
+  /** Login & usage report (administrators only): accounts, sign-ins and screens between two dates (India days) */
+  async function loginReport(from: string, to: string) {
+    const { data: r, error } = await (db as any).rpc('hr_login_report', { _from: from, _to: to });
+    if (error) throw error;
+    return r || { people: [], logins: [], screens: [] };
+  }
   /** who used a report (administrators only — RLS), newest first */
   async function reportUsage(report: string) {
     const rows = await fetchAll(() => (db as any).from('hr_report_usage').select('action, user_email, user_name, role, cycle_key, scope, staff_count, file_name, used_at')
@@ -862,7 +872,7 @@ export function createStore() {
 
   return {
     data, clear, prepare, forgetPersonal, loadAll, loadCycleRows, loadSettings, refreshLive, sync, tempId, hasPendingChanges,
-    finalizeCycle, reopenCycle, loadTrends, rosterMeta, applyRosterPlan, setAttendanceDay, cycleFinalized, logImport, importLog, setWeeklyOff, removeWeeklyOff, loadNotifications, logReportUse, reportUsage, updateNotification, notificationFile, sendNotifications, addCompOff, removeCompOff, get who() { return who; },
+    finalizeCycle, reopenCycle, loadTrends, rosterMeta, applyRosterPlan, setAttendanceDay, cycleFinalized, logImport, importLog, setWeeklyOff, removeWeeklyOff, loadNotifications, logReportUse, reportUsage, logScreen, loginReport, updateNotification, notificationFile, sendNotifications, addCompOff, removeCompOff, get who() { return who; },
   };
 }
 
