@@ -4230,6 +4230,66 @@ rep2("""    document.getElementById('changePwBtn').onclick = ()=> openChangePass
     document.querySelectorAll('#staffBellBtn, #staffBellBtnPhone').forEach(b=>{ b.onclick = ()=> openNotifications(); });
     paintBell(); if(!NOTIFS_LOADED) loadNotifs();""")
 
+# ── 78. WMH attendance register (wmhRegister.js / wmhFile.js): Reports → "WMH attendance register" — the HR team's
+#        monthly register (one row per person, a code per day, the register's totals as formulas) as a preview and
+#        an Excel download named "<user> WMH <date> <time>.xlsx". Administrators: all staff (unit filter);
+#        reporting managers get a Reports tab with only this report, for their own team. Existing reports unchanged. ──
+rep2("""    manager: ['overview','planner','tasks','leave'],""", """    manager: ['overview','planner','tasks','leave','reports'],""")
+rep2("""    const subtabs = ['payroll','attendance','leave','lateness','overtime','tasks','staff','statutory','audit'];""",
+     """    // reporting managers: only the WMH attendance register, for their own team
+    const isMgrReports = !!(currentAdminAccount && currentAdminAccount.role==='manager');
+    const subtabs = isMgrReports ? ['wmh'] : ['payroll','attendance','leave','lateness','overtime','tasks','staff','statutory','audit','wmh'];
+    if(!subtabs.includes(reportsSubTab)) reportsSubTab = subtabs[0];""")
+rep2("""    const subLabels = {payroll:'Payroll register', """, """    const subLabels = {wmh:'WMH attendance register', payroll:'Payroll register', """)
+rep2("""    ({payroll:renderReportPayroll, """, """    ({wmh:renderReportWmh, payroll:renderReportPayroll, """)
+rep2("""  let reportsSubTab = 'payroll';""", """  let reportsSubTab = 'payroll';
+  /* staff in the WMH register: administrators — everyone in the unit filter; reporting managers — their own team */
+  function wmhPeople(){
+    const isMgr = !!(currentAdminAccount && currentAdminAccount.role==='manager');
+    const base = isMgr ? STAFF.filter(s=>s.reportingManager===currentAdminAccount.username && s.empNo!==currentAdminAccount.username) : STAFF;
+    return unitFilterStaff(base).filter(s=>s.active!==false).map(e=>({emp: e, result: computeCycle(e.empNo)}));
+  }
+  function renderReportWmh(){
+    const body = document.getElementById('reportsBody');
+    const isMgr = !!(currentAdminAccount && currentAdminAccount.role==='manager');
+    const people = wmhPeople();
+    const sheets = buildRegister({people, cycle: env.cycle, today: todayISO(), names: {dept: deptName, desg: desgName, unit: unitName}});
+    const [first, last] = sheets.length ? sheets[0].dayCols : [6, 5];
+    const cell = (v)=> '<td class="mono wmh-c wmh-'+(v==='\\\\' ? 'bs' : v==='/' ? 'sl' : escapeAttr(String(v)))+'">'+escapeHTML(String(v))+'</td>';
+    body.innerHTML = ''+
+      '<div class="emp-toolbar"><div class="section-title" style="margin:0;">WMH attendance register</div>'+
+        '<button class="btn sm" id="wmhDownloadBtn"'+(people.length?'':' disabled')+'>Download Excel</button></div>'+
+      '<div class="hint" style="margin-bottom:8px;">'+(isMgr ? 'Your team' : (adminUnitFilter==='ALL' ? 'All units' : unitName(adminUnitFilter)))+' &middot; pay cycle '+fmtDate(env.cycle.start)+' – '+fmtDate(env.cycle.end)+
+        ' &middot; '+people.length+' staff &middot; the file is named after you with the date and time.</div>'+
+      (sheets.length ? sheets.map(s=>
+        '<div class="section-title" style="margin-top:12px;">'+escapeHTML(s.name)+' ('+s.rows+')</div>'+
+        '<div class="tbl-scroll wmh-grid"><table class="narrow"><thead>'+
+          '<tr>'+s.aoa[1].slice(0, last+1).map((h,i)=>'<th'+(i>=first?' class="wmh-d"':'')+'>'+escapeHTML(String(h))+(i>=first ? '<br><span class="hint" style="margin:0;font-weight:400;">'+escapeHTML(String(s.aoa[2][i]).slice(0,2))+'</span>' : '')+'</th>').join('')+
+          SUMMARY_HEADS.map(h=>'<th>'+escapeHTML(h.replace('No of Days ','').replace('Total No- of days ',''))+'</th>').join('')+'<th>Remarks</th></tr>'+
+        '</thead><tbody>'+
+          s.aoa.slice(3).map(r=>'<tr>'+r.slice(0, first).map((v,i)=>'<td'+(i===2?' class="mono"':'')+'>'+escapeHTML(String(v))+'</td>').join('')+
+            r.slice(first, last+1).map(cell).join('')+
+            r.slice(last+1, last+1+SUMMARY_HEADS.length).map(v=>'<td class="mono">'+escapeHTML(String(v))+'</td>').join('')+
+            '<td class="note">'+escapeHTML(String(r[r.length-1]))+'</td></tr>').join('')+
+        '</tbody></table></div>').join('')
+      : '<div class="note">'+(isMgr ? 'No staff report to you yet.' : 'No staff in this selection.')+'</div>')+
+      '<div class="footnote">Codes: '+WMH_CODES.map(c=>'<b>'+escapeHTML(c[0])+'</b> '+escapeHTML(c[1])).join(' &middot; ')+' &middot; blank = not imported yet, after today, or before joining. '+
+        'The totals are the register\\'s own formulas (Days Worked, NH, OFF, CL, LOP, Payable, Calendar days). Late-arrival loss of pay and double-shift extra pay are in the remarks.'+
+        (isMgr ? ' You see the staff who report to you.' : ' Use the unit filter at the top to make the file for one unit.')+'</div>';
+    const btn = document.getElementById('wmhDownloadBtn');
+    if(btn) btn.onclick = async ()=>{
+      btn.disabled = true; const label = btn.textContent; btn.textContent = 'Preparing…';
+      try{
+        const f = await import('./wmhFile.js');
+        const now = new Date();
+        const who = currentAdminAccount ? currentAdminAccount.name : 'User';
+        const bytes = f.writeWmhXlsx(sheets, {generatedBy: who, generatedAt: now.toLocaleString('en-IN')});
+        saveBytes(wmhFileName(who, now), bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      }catch(e){ alert('Could not make the register: '+((e && e.message) || e)); }
+      btn.disabled = false; btn.textContent = label;
+    };
+  }""")
+
 module = '''// @ts-nocheck
 /* ============================================================================
  * WestMed Payroll System — screens and payroll logic.
@@ -4254,6 +4314,7 @@ import { minutesWorked, fmtHours } from './workHours.js';
 import { MANAGERS, shiftAllowed, shiftsForStaff, departmentsLabel } from './shiftScope.js';
 import { lateRule, addLateDay, lateDayNote, extraDaysFor, fmtDays } from './lateRule.js';
 import { HALF_DAY, COMP_OFF as COMP_OFF_TYPE, COMP_OFF_VALID_DAYS as COMP_OFF_VALID, halfDayAllowed, halfDayStartMin, halfLabel, compOffExpiry, compOffBalance } from './leaveExtras.js';
+import { buildRegister, wmhFileName, WMH_CODES, SUMMARY_HEADS } from './wmhRegister.js';
 import { translateText } from './staffTamil.js';
 import { leaveUpdates, markSeen, updateText } from './staffNotices.js';
 import { fileUnit, multiUnitGaps, coverage, ranges, skipOtherUnitBlank } from './multiUnit.js';

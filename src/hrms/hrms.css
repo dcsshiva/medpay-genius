@@ -650,3 +650,10 @@
 /* version shown to staff */
 .hrms-root .sp-ver{font-size:11.5px; color:var(--slate); padding:4px 2px 0; border-top:1px solid var(--line); margin-top:2px;}
 .hrms-root .staff-ver{margin-top:14px; font-size:12px; color:var(--slate);}
+/* WMH attendance register preview (Reports → WMH attendance register) */
+.hrms-root .wmh-grid table th.wmh-d, .hrms-root .wmh-grid td.wmh-c { min-width: 30px; padding: 4px 3px; text-align: center; font-size: 11px; }
+.hrms-root .wmh-c.wmh-OFF { background: var(--st-grey-bg); color: var(--st-grey); }
+.hrms-root .wmh-c.wmh-NH { background: #e0f2fe; color: #075985; }
+.hrms-root .wmh-c.wmh-CL, .hrms-root .wmh-c.wmh-sl { background: var(--amber-tint); color: var(--amber); }
+.hrms-root .wmh-c.wmh-LOP, .hrms-root .wmh-c.wmh-bs { background: #fee2e2; color: #b91c1c; font-weight: 600; }
+.hrms-root .wmh-c.wmh-COM, .hrms-root .wmh-c.wmh-AL { background: var(--teal-tint); color: var(--teal-deep); }
