@@ -21,3 +21,11 @@ test('pay-cycle total counts present days with both punches', () => {
   assert.equal(fmtHours(1260), '21h 00m');
   assert.equal(fmtHours(545), '9h 05m');
 });
+
+test('an OUT punch on the next day: a 08:02 → 08:06 double shift is 24 h 04 m', async () => {
+  const { minutesWorked, cycleWorked } = await import('./workHours.js');
+  assert.equal(minutesWorked('08:02', '08:06', true), 1444);
+  assert.equal(minutesWorked('20:00', '08:00', true), 720);
+  assert.equal(minutesWorked('08:02', '08:06'), 4);
+  assert.equal(cycleWorked([{ status: 'P', inTime: '08:00', outTime: '08:00', outNextDay: true }]).minutes, 1440);
+});
