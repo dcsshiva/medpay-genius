@@ -37,8 +37,8 @@ export function statutory(emp, settings) {
   const esiOn = !!(settings?.esi?.enabled && emp?.esiApplicable && gross <= n(settings?.esi?.ceiling));
   const pf = pfOn ? r2(pfBase(emp) * n(settings.pf.rate) / 100) : 0;
   const esi = esiOn ? r2(gross * n(settings.esi.rate) / 100) : 0;
-  const employerPf = pfOn ? r2(pfBase(emp) * n(settings.pf.employerRate ?? settings.pf.rate) / 100) : 0;
-  const employerEsi = esiOn ? r2(gross * n(settings.esi.employerRate ?? 3.25) / 100) : 0;
+  const employerPf = pfOn ? r2(pfBase(emp) * n(settings.pf.employerRate ?? 12) / 100) : 0;
+  const employerEsi = esiOn ? r2(gross * n(settings.esi.employerRate ?? 3.27) / 100) : 0;
   return { gross, pf, esi, employerPf, employerEsi };
 }
 

@@ -175,7 +175,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     const rows = [];
 
     for(const rec of records){
-      const row = {date:rec.date, status:rec.status, shift:null, inTime:rec.in||'', outTime:rec.out||'',
+      const row = {date:rec.date, status:rec.status, shift:null, inTime:rec.in||'', outTime:rec.out||'', outNextDay: !!rec.outNextDay,
                    lateMin:0, permUsed:0, deduction:0, note:'', otMin:0};
 
       if(isHoliday(rec.date)){
@@ -314,7 +314,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
       finalNet: grossPay - totalDeduction - statutoryDeduction + otPay + extraDayPay,
       presentDays: rows.filter(r=>r.status==='P').length + extraDays,
       extraDays, extraDayPay, lateCount, lateLopDays: lateLop,
-      workedMin: rows.reduce((t,r)=> t + (r.status==='P' ? minutesWorked(r.inTime, r.outTime) : 0), 0),
+      workedMin: rows.reduce((t,r)=> t + (r.status==='P' ? minutesWorked(r.inTime, r.outTime, r.outNextDay) : 0), 0),
       lateDays: rows.filter(r=>r.lateMin>(r.shift?(r.shift.allowedLateMin??15):15)).length,
       woDays: rows.filter(r=>r.status==='WO').length,
       holidayDays: rows.filter(r=>r.status==='H').length,
@@ -358,7 +358,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
         '<td>'+shift+'</td>'+
         '<td class="mono">'+(r.inTime||'—')+'</td>'+
         '<td class="mono">'+(r.outTime||'—')+'</td>'+
-        '<td class="mono">'+(r.status==='P' && minutesWorked(r.inTime, r.outTime) ? fmtHours(minutesWorked(r.inTime, r.outTime)) : '—')+'</td>'+
+        '<td class="mono">'+(r.status==='P' && minutesWorked(r.inTime, r.outTime, r.outNextDay) ? fmtHours(minutesWorked(r.inTime, r.outTime, r.outNextDay)) : '—')+'</td>'+
         '<td class="mono">'+late+'</td>'+
         '<td class="mono">'+perm+'</td>'+
         (hideSal ? '' : '<td class="mono">'+ded+'</td>'+
@@ -1059,12 +1059,14 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     '<div class="form-grid">'+
       '<div class="form-row"><label><input type="checkbox" id="psPfOn" '+(p.pf.enabled?'checked':'')+'> Enabled</label></div>'+
       '<div class="form-row"><label>Employee contribution (% of gross)</label><input id="psPfRate" type="number" min="0" step="0.1" value="'+p.pf.rate+'"></div>'+
+      '<div class="form-row"><label>Employer contribution (%)</label><input id="psPfEmpRate" type="number" min="0" step="0.01" value="'+(p.pf.employerRate ?? 12)+'"></div>'+
     '</div>'+
 
     '<div class="section-title">ESI</div>'+
     '<div class="form-grid">'+
       '<div class="form-row"><label><input type="checkbox" id="psEsiOn" '+(p.esi.enabled?'checked':'')+'> Enabled</label></div>'+
       '<div class="form-row"><label>Employee contribution (% of gross)</label><input id="psEsiRate" type="number" min="0" step="0.05" value="'+p.esi.rate+'"></div>'+
+      '<div class="form-row"><label>Employer contribution (% of gross)</label><input id="psEsiEmpRate" type="number" min="0" step="0.01" value="'+(p.esi.employerRate ?? 3.27)+'"></div>'+
       '<div class="form-row"><label>Wage ceiling (₹/month)</label><input id="psEsiCeiling" type="number" min="0" value="'+p.esi.ceiling+'"></div>'+
     '</div>'+
 
@@ -1109,8 +1111,10 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
       p.cycleStartDay = parseInt(document.getElementById('psCycleDay').value) || 25;
       p.pf.enabled = document.getElementById('psPfOn').checked;
       p.pf.rate = parseFloat(document.getElementById('psPfRate').value) || 0;
+      { const v = parseFloat(document.getElementById('psPfEmpRate').value); p.pf.employerRate = isFinite(v) ? v : 12; }
       p.esi.enabled = document.getElementById('psEsiOn').checked;
       p.esi.rate = parseFloat(document.getElementById('psEsiRate').value) || 0;
+      { const v = parseFloat(document.getElementById('psEsiEmpRate').value); p.esi.employerRate = isFinite(v) ? v : 3.27; }
       p.esi.ceiling = parseFloat(document.getElementById('psEsiCeiling').value) || 0;
       p.pt.enabled = document.getElementById('psPtOn').checked;
       p.ot.enabled = document.getElementById('psOtOn').checked;
@@ -1895,7 +1899,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
       return '<div class="day-card st-'+r.status+(isLate?' is-late':'')+'">'+
         '<div class="dc-top"><span class="dc-date">'+dayName(r.date)+' <b>'+fmtDate(r.date)+'</b></span>'+statusPill(r.status)+'</div>'+
         (r.shift ? '<div class="dc-line">'+shiftTimes(r.shift)+(r.shiftOverridden ? ' <span class="badge amber" style="padding:1px 6px;font-size:10px;">planned</span>' : '')+'</div>' : '')+
-        ((r.inTime || r.outTime) ? '<div class="dc-line mono">IN '+(r.inTime||'—')+' &middot; OUT '+(r.outTime||'—')+(minutesWorked(r.inTime, r.outTime) ? ' &middot; '+fmtHours(minutesWorked(r.inTime, r.outTime)) : '')+'</div>' : '')+
+        ((r.inTime || r.outTime) ? '<div class="dc-line mono">IN '+(r.inTime||'—')+' &middot; OUT '+(r.outTime||'—')+(minutesWorked(r.inTime, r.outTime, r.outNextDay) ? ' &middot; '+fmtHours(minutesWorked(r.inTime, r.outTime, r.outNextDay)) : '')+'</div>' : '')+
         (flags.length ? '<div class="dc-flags">'+flags.join('')+'</div>' : '')+
         (r.note ? '<div class="dc-note">'+r.note+'</div>' : '')+
       '</div>';
@@ -3365,11 +3369,13 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     const month = new Date(env.cycle.end+'T12:00:00').toLocaleDateString('en-IN',{month:'long'});
     const year = env.cycle.end.slice(0,4);
     const run = env.data.PAYROLL.run;
-    return {emp, result, slip, monthLabel: month+' - '+year, fileMonth: month+'-'+year,
+    return {emp, result, slip, monthLabel: month+' - '+year, fileMonth: month+'-'+year, showEmployer: employerVisible(),
       payDate: run && run.finalized_at ? fmtDate(String(run.finalized_at).slice(0,10)) : '',
       period: fmtDate(env.cycle.start)+' to '+fmtDate(env.cycle.end)};
   }
   function psAmt(v){ return Math.round(Number(v)||0).toLocaleString('en-IN'); }
+  /* employer contribution and cost to company: administrators, in the admin view only (not on staff screens) */
+  function employerVisible(){ return !!(adminLoggedIn && currentAdminAccount && currentAdminAccount.role==='admin' && !adminView.classList.contains('hidden')); }
   function payslipDocHTML(d){
     const s = d.slip, e = d.emp;
     const lines = Math.max(s.earnings.length, s.deductions.length);
@@ -3391,9 +3397,10 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
         body+
         '<tr class="band"><td>TOTAL</td><td class="num">'+psAmt(s.earningsSum)+'</td><td>TOTAL</td><td class="num">'+psAmt(s.deductionsSum)+'</td></tr>'+
         '<tr><td></td><td></td><td class="lbl">NET SALARY</td><td class="num strong">'+psAmt(s.net)+'</td></tr>'+
+        (d.showEmployer ?
         '<tr class="band"><td colspan="4" class="center">Employer Contribution</td></tr>'+
-        '<tr><td class="lbl">EPF</td><td class="num">'+psAmt(s.employerPf)+'</td><td class="lbl">ESI</td><td class="num">'+psAmt(s.employerEsi)+'</td></tr>'+
-        '<tr class="band"><td colspan="2" class="center">Cost to Company</td><td colspan="2" class="center">'+psAmt(s.ctc)+'</td></tr>'+
+        '<tr><td class="lbl">EPF ('+(PAYROLL_SETTINGS.pf.employerRate ?? 12)+'%)</td><td class="num">'+psAmt(s.employerPf)+'</td><td class="lbl">ESI ('+(PAYROLL_SETTINGS.esi.employerRate ?? 3.27)+'%)</td><td class="num">'+psAmt(s.employerEsi)+'</td></tr>'+
+        '<tr class="band"><td colspan="2" class="center">Cost to Company</td><td colspan="2" class="center">'+psAmt(s.ctc)+'</td></tr>' : '')+
         '<tr><td colspan="4" class="center foot">*This is a system generated Payslip and does not require Signature*</td></tr>'+
       '</table></div>';
   }
@@ -3433,9 +3440,11 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
         ...rows,
         B(['TOTAL', {content:psAmt(s.earningsSum), styles:{halign:'center'}}, 'TOTAL', {content:psAmt(s.deductionsSum), styles:{halign:'center'}}]),
         ['', '', {content:'NET SALARY', styles:{fontStyle:'bold'}}, {content:psAmt(s.net), styles:{fontStyle:'bold'}}],
+        ...(d.showEmployer ? [
         B([{content:'Employer Contribution', colSpan:4, styles:{halign:'center'}}]),
-        ['EPF', psAmt(s.employerPf), 'ESI', psAmt(s.employerEsi)],
+        ['EPF ('+(PAYROLL_SETTINGS.pf.employerRate ?? 12)+'%)', psAmt(s.employerPf), 'ESI ('+(PAYROLL_SETTINGS.esi.employerRate ?? 3.27)+'%)', psAmt(s.employerEsi)],
         B([{content:'Cost to Company', colSpan:2, styles:{halign:'center'}}, {content:psAmt(s.ctc), colSpan:2, styles:{halign:'center'}}]),
+        ] : []),
         [{content:'*This is a system generated Payslip and does not require Signature*', colSpan:4, styles:{halign:'center', fontStyle:'bold'}}],
       ],
     });
@@ -4266,6 +4275,8 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     const statutory = rows.reduce((s,x)=>s+x.r.summary.statutoryDeduction,0);
     const otPay = rows.reduce((s,x)=>s+x.r.summary.otPay,0);
     const netPayable = rows.reduce((s,x)=>s+x.r.summary.finalNet,0);
+    const live = rows.filter(x=>!x.r.noAttendance);
+    const erPf = live.reduce((s,x)=>s+(x.r.summary.employerPf||0),0), erEsi = live.reduce((s,x)=>s+(x.r.summary.employerEsi||0),0);
     body.innerHTML = ''+
     salaryLockBar()+
     (adminUnitFilter!=='ALL'?'<div class="badge teal" style="margin-bottom:12px;">Scoped to '+unitName(adminUnitFilter)+'</div>':'')+
@@ -4277,10 +4288,17 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
       stat('Overtime pay', fmtMoney(otPay), otPay>0.5?'teal':'')+
       stat('Net payable', fmtMoney(netPayable), 'teal')+
     '</div>'+
-    '<div class="tbl-scroll"><table><thead><tr><th>Code</th><th>Name</th><th>Department</th><th>Gross</th><th>Late/LOP</th><th>Statutory</th><th>OT</th><th>Net payable</th><th></th></tr></thead><tbody>'+
+    '<div class="section-title" style="margin-top:4px;">Employer contribution <span class="hint" style="font-weight:400;">— paid by the hospital on top of salary; not deducted from staff</span></div>'+
+    '<div class="stats">'+
+      stat('Employer PF ('+(PAYROLL_SETTINGS.pf.employerRate ?? 12)+'%)', fmtMoney(erPf))+
+      stat('Employer ESI ('+(PAYROLL_SETTINGS.esi.employerRate ?? 3.27)+'%)', fmtMoney(erEsi))+
+      stat('Total employer contribution', fmtMoney(erPf+erEsi), 'teal')+
+      stat('Cost to company', fmtMoney(live.reduce((s,x)=>s+x.r.summary.grossPay,0)+erPf+erEsi))+
+    '</div>'+
+    '<div class="tbl-scroll"><table><thead><tr><th>Code</th><th>Name</th><th>Department</th><th>Gross</th><th>Late/LOP</th><th>Statutory</th><th>OT</th><th>Net payable</th><th>Employer PF</th><th>Employer ESI</th><th></th></tr></thead><tbody>'+
     rows.map(({e,r})=> r.noAttendance ? (
       '<tr class="row-wo"><td class="mono">'+e.empNo+'</td><td>'+e.name+'</td><td>'+deptName(e.department)+'</td>'+
-      '<td colspan="5" class="hint">No attendance in this pay cycle</td><td></td></tr>'
+      '<td colspan="7" class="hint">No attendance in this pay cycle</td><td></td></tr>'
     ) : (
       '<tr><td class="mono">'+e.empNo+'</td><td>'+e.name+'</td><td>'+deptName(e.department)+'</td>'+
       '<td class="mono">'+fmtMoney(r.summary.grossPay)+'</td>'+
@@ -4288,6 +4306,8 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
       '<td class="mono">'+(r.summary.statutoryDeduction>0.5?'-'+fmtMoney(r.summary.statutoryDeduction):'—')+'</td>'+
       '<td class="mono">'+(r.summary.otPay>0.5?'+'+fmtMoney(r.summary.otPay):'—')+'</td>'+
       '<td class="mono">'+fmtMoney(r.summary.finalNet)+'</td>'+
+      '<td class="mono">'+(r.summary.employerPf>0.5?fmtMoney(r.summary.employerPf):'—')+'</td>'+
+      '<td class="mono">'+(r.summary.employerEsi>0.5?fmtMoney(r.summary.employerEsi):'—')+'</td>'+
       '<td style="white-space:nowrap;"><button class="iconbtn" data-adjust="'+e.empNo+'">Adjust</button> <button class="iconbtn" data-payslip="'+e.empNo+'">View payslip</button></td></tr>'
     )).join('')+
     '</tbody></table></div>'+
@@ -4639,15 +4659,19 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     const body = document.getElementById('reportsBody');
     const rows = unitFilterStaff(STAFF).map(e=>({e, r:computeCycle(e.empNo)}));
     const totalPF = rows.reduce((s,x)=>s+x.r.summary.pfDeduction,0), totalESI = rows.reduce((s,x)=>s+x.r.summary.esiDeduction,0), totalPT = rows.reduce((s,x)=>s+x.r.summary.ptDeduction,0);
-    const headers = ['Staff code','Name','Gross','PF','ESI','Professional Tax','Other','Total statutory'];
+    const headers = ['Staff code','Name','Gross','PF','ESI','Professional Tax','Other','Total statutory','Employer PF','Employer ESI','Total employer'];
+    const erPfT = rows.reduce((s,x)=>s+(x.r.summary.employerPf||0),0), erEsiT = rows.reduce((s,x)=>s+(x.r.summary.employerEsi||0),0);
     body.innerHTML = ''+
+      '<div class="section-title" style="margin:0 0 6px;">Employee contribution (deducted from salary)</div>'+
       '<div class="stats">'+stat('Total PF', fmtMoney(totalPF))+stat('Total ESI', fmtMoney(totalESI))+stat('Total PT', fmtMoney(totalPT))+'</div>'+
+      '<div class="section-title" style="margin:0 0 6px;">Employer contribution (paid by the hospital)</div>'+
+      '<div class="stats">'+stat('Employer PF ('+(PAYROLL_SETTINGS.pf.employerRate ?? 12)+'%)', fmtMoney(erPfT))+stat('Employer ESI ('+(PAYROLL_SETTINGS.esi.employerRate ?? 3.27)+'%)', fmtMoney(erEsiT))+stat('Total employer', fmtMoney(erPfT+erEsiT), 'teal')+'</div>'+
       reportShell('Statutory contribution (PF / ESI / PT)', 'Indicative figures from the editable rates in Admin → Masters → Payroll Settings — confirm actual applicable rates and slabs with your accountant before using this for real filing.',
       headers,
-      rows.map(({e,r})=>{ const s=r.summary; return '<tr><td class="mono">'+e.empNo+'</td><td>'+e.name+'</td><td class="mono">'+fmtMoney(r.summary.grossPay)+'</td><td class="mono">'+fmtMoney(s.pfDeduction)+'</td><td class="mono">'+fmtMoney(s.esiDeduction)+'</td><td class="mono">'+fmtMoney(s.ptDeduction)+'</td><td class="mono">'+fmtMoney(s.otherDeduction)+'</td><td class="mono">'+fmtMoney(s.statutoryDeduction)+'</td></tr>'; }).join('')
+      rows.map(({e,r})=>{ const s=r.summary; return '<tr><td class="mono">'+e.empNo+'</td><td>'+e.name+'</td><td class="mono">'+fmtMoney(r.summary.grossPay)+'</td><td class="mono">'+fmtMoney(s.pfDeduction)+'</td><td class="mono">'+fmtMoney(s.esiDeduction)+'</td><td class="mono">'+fmtMoney(s.ptDeduction)+'</td><td class="mono">'+fmtMoney(s.otherDeduction)+'</td><td class="mono">'+fmtMoney(s.statutoryDeduction)+'</td><td class="mono">'+fmtMoney(s.employerPf||0)+'</td><td class="mono">'+fmtMoney(s.employerEsi||0)+'</td><td class="mono">'+fmtMoney((s.employerPf||0)+(s.employerEsi||0))+'</td></tr>'; }).join('')
     );
     document.getElementById('reportExportBtn').onclick = ()=> exportCSV('statutory_contributions.csv', headers,
-      rows.map(({e,r})=>{ const s=r.summary; return [e.empNo,e.name,s.grossPay,s.pfDeduction.toFixed(2),s.esiDeduction.toFixed(2),s.ptDeduction.toFixed(2),s.otherDeduction.toFixed(2),s.statutoryDeduction.toFixed(2)]; }));
+      rows.map(({e,r})=>{ const s=r.summary; return [e.empNo,e.name,s.grossPay,s.pfDeduction.toFixed(2),s.esiDeduction.toFixed(2),s.ptDeduction.toFixed(2),s.otherDeduction.toFixed(2),s.statutoryDeduction.toFixed(2),(s.employerPf||0).toFixed(2),(s.employerEsi||0).toFixed(2),((s.employerPf||0)+(s.employerEsi||0)).toFixed(2)]; }));
   }
 
   function renderReportAudit(){

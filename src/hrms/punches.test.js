@@ -269,3 +269,29 @@ test('nights back to back with no lone evening punch (Vignesh Kumar, 22–26 Nov
   assert.deepEqual(brief(normalizePunches([r('2026-11-22', 'P', '08:14', '19:56')], shiftContext({ shiftCode: 'S11' }, shifts))), ['22 P 08:14-19:56']);
   assert.deepEqual(brief(normalizePunches([r('2026-11-22', 'P', '08:14', '19:56')], shiftContext({ shiftCode: 'S13' }, shifts))), ['22 P 19:56--']);
 });
+
+test('Morning + Night double shift (08:00 → 08:00 next morning): the break punch does not end it, the next morning punch does', async () => {
+  const { shiftContext } = await import('./punches.js');
+  const shifts = [
+    { code: 'S2', name: 'Morning Shift 1', start: '08:00', end: '15:00' },
+    { code: 'S4', name: 'Night Shift 1', start: '20:00', end: '08:00' },
+    { code: 'X3', name: 'Morning + Night (MS + NS)', start: '08:00', end: '08:00', payDays: 2 },
+    { code: 'X1', name: 'AS + NS', start: '13:00', end: '08:00', payDays: 2 },
+  ];
+  const ctx = shiftContext({ shiftCode: 'S2' }, shifts);
+  // the machine gives the day's first and last punch: 08:02 in, 19:58 back for the night; out 08:06 next morning
+  const out = normalizePunches([
+    r('2026-12-01', 'P', '08:01', '15:02'),
+    r('2026-12-02', 'P', '08:02', '19:58'),
+    r('2026-12-03', 'A', '08:06'),
+    r('2026-12-04', 'P', '08:00', '15:00'),
+  ], { plan: { '2026-12-02': 'X3' }, ...ctx });
+  assert.deepEqual(brief(out), ['01 P 08:01-15:02', '02 P 08:02-08:06', '03 WO ---', '04 P 08:00-15:00']);
+  assert.equal(out[1].punchNote, 'Double shift 08:02 → 08:06 next morning (19:58 was a break punch)');
+  // only the morning punch on the day (no evening punch recorded) — still closed by the next morning
+  assert.deepEqual(brief(normalizePunches([r('2026-12-02', 'A', '07:55'), r('2026-12-03', 'A', '08:10')], { plan: { '2026-12-02': 'X3' }, ...ctx })), ['02 P 07:55-08:10', '03 WO ---']);
+  // Afternoon + Night with a break punch: 13:04 → next morning
+  assert.deepEqual(brief(normalizePunches([r('2026-12-02', 'P', '13:04', '19:55'), r('2026-12-03', 'A', '08:03')], { plan: { '2026-12-02': 'X1' }, ...ctx })), ['02 P 13:04-08:03', '03 WO ---']);
+  // without the plan the same day stays a long day (no guessing)
+  assert.deepEqual(brief(normalizePunches([r('2026-12-02', 'P', '08:02', '19:58')], ctx)), ['02 P 08:02-19:58']);
+});

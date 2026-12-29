@@ -451,6 +451,8 @@ export const HELP = {
     intro: t('Salary for everyone in the pay cycle: gross, lateness / loss of pay, statutory deductions, overtime and net payable.',
       'பே சைக்கிளில் அனைவரின் சம்பளம்: மொத்தம், தாமதம் / சம்பள இழப்பு, சட்டப்பூர்வ பிடித்தங்கள், கூடுதல் நேரம், நிகரத் தொகை.'),
     steps: list([
+      ['Employer contribution: PF 12 % (on Basic) and ESI 3.27 % (on gross) paid by the hospital, shown separately — totals, Employer PF / Employer ESI columns, cost to company, and on the payslip in the admin view. Staff do not see it on their payslip. Change the rates in Masters → Payroll Settings.',
+        'எம்ப்ளாயர் பங்களிப்பு: மருத்துவமனை செலுத்தும் PF 12 % (பேசிக் மீது), ESI 3.27 % (மொத்த சம்பளம் மீது) — தனியாகக் காட்டப்படும்: மொத்தம், Employer PF / Employer ESI காலம், Cost to company, அட்மின் வியூவில் பேஸ்லிப்பிலும். ஸ்டாஃப் பேஸ்லிப்பில் இது தெரியாது. விகிதங்களை Masters → Payroll Settings-ல் மாற்றலாம்.'],
       ['Check that both units\' attendance is imported for every day before finalizing.',
         'இறுதிசெய்வதற்கு முன் ஒவ்வொரு நாளுக்கும் இரண்டு யூனிட்டின் வருகையும் ஏற்றப்பட்டுள்ளதா எனச் சரிபாருங்கள்.'],
       ['Open a staff member for their payslip and one-time adjustments for this cycle.',

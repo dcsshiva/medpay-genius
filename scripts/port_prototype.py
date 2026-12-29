@@ -4408,6 +4408,97 @@ rep2("""  let reportsSubTab = 'payroll';""", """  let reportsSubTab = 'payroll';
     };
   }""")
 
+# ── 80. (a) Double shifts whose OUT punch is the next day (Morning + Night 08:00 → 08:00): rows carry outNextDay
+#        from punches.js, so hours worked count the full span. (b) Employer contribution (PF 12 %, ESI 3.27 % —
+#        Payroll Settings): shown separately from the employee's deductions on the Salary screen and the Statutory
+#        report, and on the payslip only in the admin view (staff see their own payslip without it). ──
+rep2("""      const row = {date:rec.date, status:rec.status, shift:null, inTime:rec.in||'', outTime:rec.out||'',""",
+     """      const row = {date:rec.date, status:rec.status, shift:null, inTime:rec.in||'', outTime:rec.out||'', outNextDay: !!rec.outNextDay,""")
+rep2("""      workedMin: rows.reduce((t,r)=> t + (r.status==='P' ? minutesWorked(r.inTime, r.outTime) : 0), 0),""",
+     """      workedMin: rows.reduce((t,r)=> t + (r.status==='P' ? minutesWorked(r.inTime, r.outTime, r.outNextDay) : 0), 0),""")
+rep2("""        '<td class="mono">'+(r.status==='P' && minutesWorked(r.inTime, r.outTime) ? fmtHours(minutesWorked(r.inTime, r.outTime)) : '—')+'</td>'+""",
+     """        '<td class="mono">'+(r.status==='P' && minutesWorked(r.inTime, r.outTime, r.outNextDay) ? fmtHours(minutesWorked(r.inTime, r.outTime, r.outNextDay)) : '—')+'</td>'+""")
+rep2("""(minutesWorked(r.inTime, r.outTime) ? ' &middot; '+fmtHours(minutesWorked(r.inTime, r.outTime)) : '')""",
+     """(minutesWorked(r.inTime, r.outTime, r.outNextDay) ? ' &middot; '+fmtHours(minutesWorked(r.inTime, r.outTime, r.outNextDay)) : '')""")
+
+# Payroll Settings: employer rates
+rep2("""      '<div class="form-row"><label>Employee contribution (% of gross)</label><input id="psPfRate" type="number" min="0" step="0.1" value="'+p.pf.rate+'"></div>'+""",
+     """      '<div class="form-row"><label>Employee contribution (% of gross)</label><input id="psPfRate" type="number" min="0" step="0.1" value="'+p.pf.rate+'"></div>'+
+      '<div class="form-row"><label>Employer contribution (%)</label><input id="psPfEmpRate" type="number" min="0" step="0.01" value="'+(p.pf.employerRate ?? 12)+'"></div>'+""")
+rep2("""      '<div class="form-row"><label>Employee contribution (% of gross)</label><input id="psEsiRate" type="number" min="0" step="0.05" value="'+p.esi.rate+'"></div>'+""",
+     """      '<div class="form-row"><label>Employee contribution (% of gross)</label><input id="psEsiRate" type="number" min="0" step="0.05" value="'+p.esi.rate+'"></div>'+
+      '<div class="form-row"><label>Employer contribution (% of gross)</label><input id="psEsiEmpRate" type="number" min="0" step="0.01" value="'+(p.esi.employerRate ?? 3.27)+'"></div>'+""")
+rep2("""      p.pf.rate = parseFloat(document.getElementById('psPfRate').value) || 0;""",
+     """      p.pf.rate = parseFloat(document.getElementById('psPfRate').value) || 0;
+      { const v = parseFloat(document.getElementById('psPfEmpRate').value); p.pf.employerRate = isFinite(v) ? v : 12; }""")
+rep2("""      p.esi.rate = parseFloat(document.getElementById('psEsiRate').value) || 0;""",
+     """      p.esi.rate = parseFloat(document.getElementById('psEsiRate').value) || 0;
+      { const v = parseFloat(document.getElementById('psEsiEmpRate').value); p.esi.employerRate = isFinite(v) ? v : 3.27; }""")
+
+# payslip: employer section only in the admin view
+rep2("""    return {emp, result, slip, monthLabel: month+' - '+year, fileMonth: month+'-'+year,""",
+     """    return {emp, result, slip, monthLabel: month+' - '+year, fileMonth: month+'-'+year, showEmployer: employerVisible(),""")
+rep2("""  function psAmt(v){ return Math.round(Number(v)||0).toLocaleString('en-IN'); }""",
+     """  function psAmt(v){ return Math.round(Number(v)||0).toLocaleString('en-IN'); }
+  /* employer contribution and cost to company: administrators, in the admin view only (not on staff screens) */
+  function employerVisible(){ return !!(adminLoggedIn && currentAdminAccount && currentAdminAccount.role==='admin' && !adminView.classList.contains('hidden')); }""")
+rep2("""        '<tr class="band"><td colspan="4" class="center">Employer Contribution</td></tr>'+
+        '<tr><td class="lbl">EPF</td><td class="num">'+psAmt(s.employerPf)+'</td><td class="lbl">ESI</td><td class="num">'+psAmt(s.employerEsi)+'</td></tr>'+
+        '<tr class="band"><td colspan="2" class="center">Cost to Company</td><td colspan="2" class="center">'+psAmt(s.ctc)+'</td></tr>'+""",
+     """        (d.showEmployer ?
+        '<tr class="band"><td colspan="4" class="center">Employer Contribution</td></tr>'+
+        '<tr><td class="lbl">EPF ('+(PAYROLL_SETTINGS.pf.employerRate ?? 12)+'%)</td><td class="num">'+psAmt(s.employerPf)+'</td><td class="lbl">ESI ('+(PAYROLL_SETTINGS.esi.employerRate ?? 3.27)+'%)</td><td class="num">'+psAmt(s.employerEsi)+'</td></tr>'+
+        '<tr class="band"><td colspan="2" class="center">Cost to Company</td><td colspan="2" class="center">'+psAmt(s.ctc)+'</td></tr>' : '')+""")
+rep2("""        B([{content:'Employer Contribution', colSpan:4, styles:{halign:'center'}}]),
+        ['EPF', psAmt(s.employerPf), 'ESI', psAmt(s.employerEsi)],
+        B([{content:'Cost to Company', colSpan:2, styles:{halign:'center'}}, {content:psAmt(s.ctc), colSpan:2, styles:{halign:'center'}}]),""",
+     """        ...(d.showEmployer ? [
+        B([{content:'Employer Contribution', colSpan:4, styles:{halign:'center'}}]),
+        ['EPF ('+(PAYROLL_SETTINGS.pf.employerRate ?? 12)+'%)', psAmt(s.employerPf), 'ESI ('+(PAYROLL_SETTINGS.esi.employerRate ?? 3.27)+'%)', psAmt(s.employerEsi)],
+        B([{content:'Cost to Company', colSpan:2, styles:{halign:'center'}}, {content:psAmt(s.ctc), colSpan:2, styles:{halign:'center'}}]),
+        ] : []),""")
+
+# Salary screen: employer contribution beside (not inside) the employee figures
+rep2("""    const netPayable = rows.reduce((s,x)=>s+x.r.summary.finalNet,0);
+    body.innerHTML = ''+
+    salaryLockBar()+""", """    const netPayable = rows.reduce((s,x)=>s+x.r.summary.finalNet,0);
+    const live = rows.filter(x=>!x.r.noAttendance);
+    const erPf = live.reduce((s,x)=>s+(x.r.summary.employerPf||0),0), erEsi = live.reduce((s,x)=>s+(x.r.summary.employerEsi||0),0);
+    body.innerHTML = ''+
+    salaryLockBar()+""")
+rep2("""      stat('Net payable', fmtMoney(netPayable), 'teal')+
+    '</div>'+""", """      stat('Net payable', fmtMoney(netPayable), 'teal')+
+    '</div>'+
+    '<div class="section-title" style="margin-top:4px;">Employer contribution <span class="hint" style="font-weight:400;">— paid by the hospital on top of salary; not deducted from staff</span></div>'+
+    '<div class="stats">'+
+      stat('Employer PF ('+(PAYROLL_SETTINGS.pf.employerRate ?? 12)+'%)', fmtMoney(erPf))+
+      stat('Employer ESI ('+(PAYROLL_SETTINGS.esi.employerRate ?? 3.27)+'%)', fmtMoney(erEsi))+
+      stat('Total employer contribution', fmtMoney(erPf+erEsi), 'teal')+
+      stat('Cost to company', fmtMoney(live.reduce((s,x)=>s+x.r.summary.grossPay,0)+erPf+erEsi))+
+    '</div>'+""")
+rep2("""    '<div class="tbl-scroll"><table><thead><tr><th>Code</th><th>Name</th><th>Department</th><th>Gross</th><th>Late/LOP</th><th>Statutory</th><th>OT</th><th>Net payable</th><th></th></tr></thead><tbody>'+""",
+     """    '<div class="tbl-scroll"><table><thead><tr><th>Code</th><th>Name</th><th>Department</th><th>Gross</th><th>Late/LOP</th><th>Statutory</th><th>OT</th><th>Net payable</th><th>Employer PF</th><th>Employer ESI</th><th></th></tr></thead><tbody>'+""")
+rep2("""      '<td colspan="5" class="hint">No attendance in this pay cycle</td><td></td></tr>'""",
+     """      '<td colspan="7" class="hint">No attendance in this pay cycle</td><td></td></tr>'""")
+rep2("""      '<td class="mono">'+fmtMoney(r.summary.finalNet)+'</td>'+
+      '<td style="white-space:nowrap;"><button class="iconbtn" data-adjust=""", """      '<td class="mono">'+fmtMoney(r.summary.finalNet)+'</td>'+
+      '<td class="mono">'+(r.summary.employerPf>0.5?fmtMoney(r.summary.employerPf):'—')+'</td>'+
+      '<td class="mono">'+(r.summary.employerEsi>0.5?fmtMoney(r.summary.employerEsi):'—')+'</td>'+
+      '<td style="white-space:nowrap;"><button class="iconbtn" data-adjust=""")
+# Statutory report: employer PF / ESI columns, separate from the employee's
+rep2("""    const headers = ['Staff code','Name','Gross','PF','ESI','Professional Tax','Other','Total statutory'];""",
+     """    const headers = ['Staff code','Name','Gross','PF','ESI','Professional Tax','Other','Total statutory','Employer PF','Employer ESI','Total employer'];
+    const erPfT = rows.reduce((s,x)=>s+(x.r.summary.employerPf||0),0), erEsiT = rows.reduce((s,x)=>s+(x.r.summary.employerEsi||0),0);""")
+rep2("""      '<div class="stats">'+stat('Total PF', fmtMoney(totalPF))+stat('Total ESI', fmtMoney(totalESI))+stat('Total PT', fmtMoney(totalPT))+'</div>'+""",
+     """      '<div class="section-title" style="margin:0 0 6px;">Employee contribution (deducted from salary)</div>'+
+      '<div class="stats">'+stat('Total PF', fmtMoney(totalPF))+stat('Total ESI', fmtMoney(totalESI))+stat('Total PT', fmtMoney(totalPT))+'</div>'+
+      '<div class="section-title" style="margin:0 0 6px;">Employer contribution (paid by the hospital)</div>'+
+      '<div class="stats">'+stat('Employer PF ('+(PAYROLL_SETTINGS.pf.employerRate ?? 12)+'%)', fmtMoney(erPfT))+stat('Employer ESI ('+(PAYROLL_SETTINGS.esi.employerRate ?? 3.27)+'%)', fmtMoney(erEsiT))+stat('Total employer', fmtMoney(erPfT+erEsiT), 'teal')+'</div>'+""")
+rep2("""<td class="mono">'+fmtMoney(s.statutoryDeduction)+'</td></tr>'; }).join('')""",
+     """<td class="mono">'+fmtMoney(s.statutoryDeduction)+'</td><td class="mono">'+fmtMoney(s.employerPf||0)+'</td><td class="mono">'+fmtMoney(s.employerEsi||0)+'</td><td class="mono">'+fmtMoney((s.employerPf||0)+(s.employerEsi||0))+'</td></tr>'; }).join('')""")
+rep2("""s.otherDeduction.toFixed(2),s.statutoryDeduction.toFixed(2)]; }));""",
+     """s.otherDeduction.toFixed(2),s.statutoryDeduction.toFixed(2),(s.employerPf||0).toFixed(2),(s.employerEsi||0).toFixed(2),((s.employerPf||0)+(s.employerEsi||0)).toFixed(2)]; }));""")
+
 module = '''// @ts-nocheck
 /* ============================================================================
  * WestMed Payroll System — screens and payroll logic.

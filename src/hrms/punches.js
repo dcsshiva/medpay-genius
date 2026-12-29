@@ -77,7 +77,7 @@ const offSet = (days) => new Set(String(days || '').split(',').map(s => s.trim()
  * Without opts.nightShifts every lone evening punch may start a night shift (the original rule).
  */
 /*
- * Long overnight shifts (double shifts such as AS + NS 13:00 → 08:00 or NS + MS 20:00 → 15:00): a shift
+ * Long overnight shifts (double shifts such as MS + NS 08:00 → 08:00, AS + NS 13:00 → 08:00 or NS + MS 20:00 → 15:00): a shift
  * whose end is not after its start crosses midnight. When the Shift Planner has one for a date:
  *  - a lone punch from 3 hours before its start (even before 17:00) starts that night;
  *  - the next day's first punch closes it up to 2 hours after the shift's end (at least 11:00,
@@ -182,7 +182,10 @@ function pairPunches(records, nightOk = () => true, overnightOn = () => null, ni
     if (openNight && rec.date === nextDay(openNight.date) && inM !== null && inM <= closeBy
         && (outM === null || outM >= EVENING_MIN) && !keepsStatus) {
       openNight.out = rec.in;
-      openNight.punchNote = 'Night shift ' + openNight.in + ' → ' + rec.in + (inM > MORNING_MAX_MIN ? ' next day' : ' next morning');
+      openNight.outNextDay = true; // the OUT is on the next day (a 08:00 → 08:00 double shift is 24 h, not 0)
+      openNight.punchNote = (openNight.doubleShift ? 'Double shift ' : 'Night shift ') + openNight.in + ' → ' + rec.in + (inM > MORNING_MAX_MIN ? ' next day' : ' next morning')
+        + (openNight.breakPunch ? ' (' + openNight.breakPunch + ' was a break punch)' : '');
+      delete openNight.doubleShift; delete openNight.breakPunch;
       openNight = null;
       if (outM !== null) {
         // the evening punch starts tonight's night shift
@@ -198,8 +201,24 @@ function pairPunches(records, nightOk = () => true, overnightOn = () => null, ni
       continue;
     }
     if (openNight) {
-      openNight.punchNote = 'Night shift from ' + openNight.in + ' (no OUT punch found next morning)';
+      openNight.punchNote = (openNight.doubleShift ? 'Double shift from ' : 'Night shift from ') + openNight.in + ' (no OUT punch found next morning)';
+      delete openNight.doubleShift; delete openNight.breakPunch;
       openNight = null;
+    }
+
+    // 2a. a double shift that starts in the day and runs through the night (Morning + Night 08:00 → 08:00,
+    //     Afternoon + Night 13:00 → 08:00) is planned today: the first punch near its start is the IN; the day's
+    //     later punches (going on break, coming back for the night) do not end it; the next morning's punch is the OUT.
+    const dayNight = overnightOn(rec.date);
+    if (dayNight && dayNight.startMin < EVENING_MIN && inM !== null && !keepsStatus
+        && inM >= dayNight.startMin - 180 && inM <= dayNight.startMin + 240 && (outM === null || outM > inM)) {
+      const night = { ...rec, status: 'P', out: undefined, night: true, doubleShift: true, breakPunch: outM !== null ? rec.out : undefined,
+        punchNote: 'Double shift from ' + rec.in + (outM !== null ? ' (' + rec.out + ' was a break punch)' : '') + ' — OUT punch is next morning' };
+      if (!night.breakPunch) delete night.breakPunch;
+      out.push(night);
+      openNight = night;
+      closeBy = dayNight.closeMin || MORNING_MAX_MIN;
+      continue;
     }
 
     // 2b. nights back to back with no lone evening punch to start the run (or the run began before the dates
@@ -241,7 +260,10 @@ function pairPunches(records, nightOk = () => true, overnightOn = () => null, ni
 
     out.push(rec);
   }
-  if (openNight) openNight.punchNote = 'Night shift from ' + openNight.in + ' (OUT punch not yet imported)';
+  if (openNight) {
+    openNight.punchNote = (openNight.doubleShift ? 'Double shift from ' : 'Night shift from ') + openNight.in + ' (OUT punch not yet imported)';
+    delete openNight.doubleShift; delete openNight.breakPunch;
+  }
   return out;
 }
 

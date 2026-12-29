@@ -20,8 +20,8 @@ const time = (v: any) => (v ? String(v).slice(0, 5) : undefined);
 
 export const DEFAULT_PAYROLL_SETTINGS = {
   cycleStartDay: 25,
-  pf: { enabled: true, rate: 12 },
-  esi: { enabled: true, rate: 0.75, ceiling: 21000 },
+  pf: { enabled: true, rate: 12, employerRate: 12 },
+  esi: { enabled: true, rate: 0.75, ceiling: 21000, employerRate: 3.27 },
   pt: { enabled: true, slabs: [
     { upto: 21000, amount: 0 }, { upto: 30000, amount: 135 }, { upto: 45000, amount: 315 },
     { upto: 60000, amount: 690 }, { upto: 75000, amount: 1025 }, { upto: 99999999, amount: 1250 },
