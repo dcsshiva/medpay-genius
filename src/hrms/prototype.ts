@@ -23,6 +23,7 @@ import { MANAGERS, shiftAllowed, shiftsForStaff, departmentsLabel } from './shif
 import { lateRule, addLateDay, lateDayNote, extraDaysFor, fmtDays } from './lateRule.js';
 import { HALF_DAY, COMP_OFF as COMP_OFF_TYPE, COMP_OFF_VALID_DAYS as COMP_OFF_VALID, halfDayAllowed, halfDayStartMin, halfLabel, compOffExpiry, compOffBalance } from './leaveExtras.js';
 import { buildRegister, wmhFileName, WMH_CODES, SUMMARY_HEADS } from './wmhRegister.js';
+import { summarize as summarizeLogins, totals as loginTotals, fmtMinutes as fmtLoginMinutes, activeMinutes as loginActiveMinutes, deviceOf as loginDevice, loginFileName } from './loginReport.js';
 import { translateText } from './staffTamil.js';
 import { leaveUpdates, markSeen, updateText } from './staffNotices.js';
 import { fileUnit, multiUnitGaps, coverage, ranges, skipOtherUnitBlank } from './multiUnit.js';
@@ -671,6 +672,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     const openTasks = myTasks.filter(t=>t.status!=='Done').length;
 
     if(staffTab==='payslip' && staffSalaryHidden()) staffTab = 'overview';
+    screenUsed('Staff · '+({overview:'Home', ledger:'Shift Ledger', tasks:'Tasks', leave:'Leave', payslip:'Payslip'}[staffTab] || staffTab));
     staffView.innerHTML = ''+
     '<div class="card pad">'+
       (staffPhone() ? phoneHead(result.emp) : '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;" class="no-print">'+
@@ -964,6 +966,7 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     const role = currentAdminAccount.role;
     const tabs = ADMIN_TABS_BY_ROLE[role];
     if(!tabs.includes(adminTab)) adminTab = tabs[0];
+    screenUsed((role==='admin' ? 'Admin' : 'Manager')+' · '+({overview:'Overview', staff:'Staff Master', masters:'Masters', shiftmaster:'Shift Master', ledger:'Shift Ledger', planner:'Shift Planner', tasks:'Tasks', leave:'Leave & Permission', salary:'Salary', reports:'Reports'}[adminTab] || adminTab));
     const labels = {overview:'Overview', staff:'Staff Master', masters:'Masters', shiftmaster:'Shift Master', ledger:'Shift Ledger', planner:'Shift Planner', tasks:'Tasks', leave:'Leave & Permission', salary:'Salary', reports:'Reports'};
     adminView.innerHTML = ''+
     '<div style="display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">'+
@@ -4375,6 +4378,102 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     (note ? '<div class="footnote">'+note+'</div>' : '');
   }
   let reportsSubTab = 'payroll';
+  /* screens opened, for the Login & usage report: once per app load per screen per day */
+  const screensSeen = new Set();
+  function screenUsed(name){
+    if(!env.logScreen || !name) return;
+    const k = todayISO()+'|'+name; if(screensSeen.has(k)) return; screensSeen.add(k);
+    env.logScreen(name);
+  }
+  /* ── Login & usage (administrators only) ── */
+  const loginRep = {from: '', to: '', role: 'all', q: '', data: null, loading: false, open: null};
+  function istISO(d){ return new Date(d.getTime() + 330*60000).toISOString().slice(0,10); }
+  async function loadLoginReport(){
+    loginRep.loading = true; renderReportLogins();
+    try{ loginRep.data = await env.loginReport(loginRep.from, loginRep.to); }
+    catch(e){ loginRep.data = null; alert('Could not load the report: '+((e && e.message) || e)); }
+    loginRep.loading = false; renderReportLogins();
+  }
+  function renderReportLogins(){
+    const body = document.getElementById('reportsBody'); if(!body) return;
+    if(!currentAdminAccount || currentAdminAccount.role!=='admin'){ body.innerHTML = '<div class="note">Administrators only.</div>'; return; }
+    if(!loginRep.from){ const now = new Date(); loginRep.to = istISO(now); loginRep.from = istISO(new Date(now.getTime() - 29*86400000)); }
+    if(!loginRep.data && !loginRep.loading){ loadLoginReport(); return; }
+    screenUsed('Admin · Reports · Login & usage');
+    const when = (iso)=> iso ? new Date(iso).toLocaleString('en-IN', {timeZone:'Asia/Kolkata', day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'}) : '—';
+    let rows = loginRep.data ? summarizeLogins(loginRep.data, {role: loginRep.role}) : [];
+    const q = loginRep.q.trim().toLowerCase();
+    if(q) rows = rows.filter(r=> (String(r.person.name)+' '+(r.person.empNo||'')).toLowerCase().includes(q));
+    const t = loginTotals(rows);
+    const badge = (s)=> '<span class="badge '+(s==='Used' ? 'teal' : s==='Never signed in' ? 'rose' : 'amber')+'">'+escapeHTML(s)+'</span>';
+    body.innerHTML = ''+
+      '<div class="emp-toolbar" style="flex-wrap:wrap;gap:8px;"><div class="section-title" style="margin:0;">Login &amp; usage</div>'+
+        '<label class="hint" style="margin:0;">From <input type="date" class="search" id="lrFrom" value="'+loginRep.from+'" style="min-width:0;"></label>'+
+        '<label class="hint" style="margin:0;">To <input type="date" class="search" id="lrTo" value="'+loginRep.to+'" style="min-width:0;"></label>'+
+        '<select class="search" id="lrRole" style="min-width:150px;">'+[['all','Everyone'],['manager','Reporting managers'],['staff','Staff'],['admin','Administrators']].map(o=>'<option value="'+o[0]+'"'+(loginRep.role===o[0]?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>'+
+        '<input class="search" id="lrQ" placeholder="Search name or code" value="'+escapeAttr(loginRep.q)+'" style="min-width:170px;">'+
+        '<button class="btn sm ghost" id="lrReload">'+(loginRep.loading ? 'Loading…' : 'Refresh')+'</button>'+
+        '<button class="btn sm" id="lrDownload"'+(rows.length ? '' : ' disabled')+'>Download Excel</button></div>'+
+      (loginRep.loading && !loginRep.data ? '<div class="hint">Loading…</div>' :
+      '<div class="stat-row" style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 12px;">'+
+        [['People', t.people], ['Used the app', t.used], ['Not in this period', t.notInPeriod], ['Never signed in', t.never], ['Sign-ins', t.signIns]]
+          .map(x=>'<div class="card pad" style="padding:10px 14px;min-width:120px;"><div class="hint" style="margin:0;">'+x[0]+'</div><div style="font-size:20px;font-weight:600;">'+x[1]+'</div></div>').join('')+'</div>'+
+      '<div class="tbl-scroll"><table class="narrow"><thead><tr><th>Name</th><th>Code</th><th>Role</th><th>Unit</th><th>Status</th><th>Sign-ins</th><th>Days used</th><th>Time in use</th><th>Last sign-in</th><th>Last active</th><th>Device</th><th>Most used screens</th></tr></thead><tbody>'+
+        (rows.length ? rows.map((r,i)=>'<tr class="lr-row" data-i="'+i+'" style="cursor:pointer;"><td>'+escapeHTML(r.person.name)+'</td><td class="mono">'+escapeHTML(r.person.empNo||'')+'</td><td>'+escapeHTML(r.person.role)+'</td><td>'+escapeHTML(r.person.unit ? unitName(r.person.unit) : '')+'</td><td>'+badge(r.status)+'</td>'+
+          '<td class="mono">'+r.signIns+'</td><td class="mono">'+r.daysActive+'</td><td class="mono">'+fmtLoginMinutes(r.activeMin)+'</td><td>'+when(r.lastIn || (r.status!=='Used' ? r.person.lastSignIn : null))+'</td><td>'+when(r.lastActive)+'</td>'+
+          '<td>'+escapeHTML(r.devices.join(', '))+'</td><td class="note">'+escapeHTML(r.screens.slice(0,3).map(s=>s.screen.replace(/^(Admin|Manager|Staff) · /,'')+' ('+s.uses+')').join(', '))+'</td></tr>'+
+          (loginRep.open===i ? '<tr><td colspan="12" style="background:var(--st-grey-bg);">'+
+            '<div class="hint" style="margin:4px 0;">Sign-ins in this period</div>'+
+            (r.logins.length ? '<table class="narrow"><thead><tr><th>Signed in</th><th>Last active</th><th>Signed out</th><th>Time in use</th><th>Device</th></tr></thead><tbody>'+
+              r.logins.map(l=>'<tr><td>'+when(l.in)+'</td><td>'+when(l.lastActive)+'</td><td>'+(l.out ? when(l.out) : 'still signed in')+'</td><td class="mono">'+fmtLoginMinutes(loginActiveMinutes(l))+'</td><td>'+escapeHTML(loginDevice(l.agent))+'</td></tr>').join('')+'</tbody></table>' : '<div class="note">No sign-in in this period.</div>')+
+            (r.screens.length ? '<div class="hint" style="margin:8px 0 4px;">Screens used (times opened)</div><div class="note">'+escapeHTML(r.screens.map(s=>s.screen+' ('+s.uses+')').join(' · '))+'</div>' : '')+
+          '</td></tr>' : '')).join('')
+        : '<tr><td colspan="12" class="note">Nobody matches.</td></tr>')+
+      '</tbody></table></div>'+
+      '<div class="footnote">Click a person to see each sign-in. A sign-in is counted when someone signs in on a device; staying signed in on a phone and coming back later counts as the same sign-in, with its last-active time updated. Time in use = from sign-in to its last activity (at most 12 h each). Screens are recorded from today\'s version of the app onward. India time. Administrators only.</div>');
+    const g = (id)=>document.getElementById(id);
+    const reload = ()=>{ loginRep.data = null; loginRep.open = null; loadLoginReport(); };
+    if(g('lrFrom')) g('lrFrom').onchange = (e)=>{ loginRep.from = e.target.value || loginRep.from; reload(); };
+    if(g('lrTo')) g('lrTo').onchange = (e)=>{ loginRep.to = e.target.value || loginRep.to; reload(); };
+    if(g('lrRole')) g('lrRole').onchange = (e)=>{ loginRep.role = e.target.value; loginRep.open = null; renderReportLogins(); };
+    if(g('lrQ')) g('lrQ').oninput = (e)=>{ loginRep.q = e.target.value; loginRep.open = null; const pos = e.target.selectionStart; renderReportLogins(); const n = g('lrQ'); if(n){ n.focus(); n.setSelectionRange(pos, pos); } };
+    if(g('lrReload')) g('lrReload').onclick = reload;
+    body.querySelectorAll('.lr-row').forEach(tr=> tr.onclick = ()=>{ const i = +tr.dataset.i; loginRep.open = loginRep.open===i ? null : i; renderReportLogins(); });
+    if(g('lrDownload')) g('lrDownload').onclick = async ()=>{
+      const btn = g('lrDownload'); btn.disabled = true;
+      try{
+        const f = await import('./loginFile.js'); const now = new Date();
+        const bytes = f.writeLoginXlsx(rows, {from: loginRep.from, to: loginRep.to, generatedBy: currentAdminAccount.name, generatedAt: now.toLocaleString('en-IN'), names: {unit: (c)=> c ? unitName(c) : '', dept: (c)=> c ? deptName(c) : ''}});
+        saveBytes(loginFileName(currentAdminAccount.name, now), bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      }catch(e){ alert('Could not make the file: '+((e && e.message) || e)); }
+      btn.disabled = false;
+    };
+  }
+  /* usage record (migration 0040): an open is recorded once per app session per pay cycle and scope; every download is recorded */
+  const wmhOpenLogged = new Set();
+  function wmhLog(action, people, fileName){
+    if(!env.logReportUse || !currentAdminAccount) return;
+    const isMgr = currentAdminAccount.role==='manager';
+    const scope = isMgr ? 'own team' : (adminUnitFilter==='ALL' ? 'all units' : unitName(adminUnitFilter));
+    if(action==='open'){ const k = env.cycle.key+'|'+scope; if(wmhOpenLogged.has(k)) return; wmhOpenLogged.add(k); }
+    env.logReportUse({report:'wmh', action, userName: currentAdminAccount.name, role: currentAdminAccount.role, cycleKey: env.cycle.key, scope, staffCount: people.length, fileName});
+  }
+  async function showWmhUsage(){
+    const box = document.getElementById('wmhUsage'); if(!box) return;
+    box.innerHTML = '<div class="hint">Loading…</div>';
+    const rows = await env.reportUsage('wmh');
+    const by = new Map();
+    rows.forEach(r=>{ const u = by.get(r.email) || {name:r.name, role:r.role, opens:0, downloads:0, last:r.at}; if(r.action==='download') u.downloads++; else u.opens++; by.set(r.email, u); });
+    const when = (iso)=> new Date(iso).toLocaleString('en-IN', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'});
+    box.innerHTML = !rows.length ? '<div class="note">Nobody has opened this report yet.</div>' :
+      '<div class="hint" style="margin-bottom:6px;">'+by.size+' people &middot; '+rows.filter(r=>r.action==='open').length+' opens &middot; '+rows.filter(r=>r.action==='download').length+' downloads</div>'+
+      '<div class="tbl-scroll"><table class="narrow"><thead><tr><th>Name</th><th>Role</th><th>Opened</th><th>Downloaded</th><th>Last used</th></tr></thead><tbody>'+
+      [...by.values()].map(u=>'<tr><td>'+escapeHTML(u.name)+'</td><td>'+escapeHTML(u.role==='manager'?'Reporting manager':'Administrator')+'</td><td class="mono">'+u.opens+'</td><td class="mono">'+u.downloads+'</td><td>'+escapeHTML(when(u.last))+'</td></tr>').join('')+
+      '</tbody></table></div>'+
+      '<details style="margin-top:6px;"><summary class="hint" style="cursor:pointer;">Every use ('+rows.length+')</summary><div class="tbl-scroll"><table class="narrow"><thead><tr><th>When</th><th>Name</th><th>Action</th><th>Scope</th><th>Staff</th><th>File</th></tr></thead><tbody>'+
+      rows.map(r=>'<tr><td>'+escapeHTML(when(r.at))+'</td><td>'+escapeHTML(r.name)+'</td><td>'+(r.action==='download'?'Downloaded':'Opened')+'</td><td>'+escapeHTML(r.scope)+'</td><td class="mono">'+(r.staffCount==null?'':r.staffCount)+'</td><td>'+escapeHTML(r.fileName)+'</td></tr>').join('')+
+      '</tbody></table></div></details>';
+  }
   /* staff in the WMH register: administrators — everyone in the unit filter; reporting managers — their own team */
   function wmhPeople(){
     const isMgr = !!(currentAdminAccount && currentAdminAccount.role==='manager');
@@ -4407,7 +4506,11 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
       : '<div class="note">'+(isMgr ? 'No staff report to you yet.' : 'No staff in this selection.')+'</div>')+
       '<div class="footnote">Codes: '+WMH_CODES.map(c=>'<b>'+escapeHTML(c[0])+'</b> '+escapeHTML(c[1])).join(' &middot; ')+' &middot; blank = not imported yet, after today, or before joining. '+
         'The totals are the register\'s own formulas (Days Worked, NH, OFF, CL, LOP, Payable, Calendar days). Late-arrival loss of pay and double-shift extra pay are in the remarks.'+
-        (isMgr ? ' You see the staff who report to you.' : ' Use the unit filter at the top to make the file for one unit.')+'</div>';
+        (isMgr ? ' You see the staff who report to you.' : ' Use the unit filter at the top to make the file for one unit.')+'</div>'+
+      (isMgr ? '' : '<div class="section-title" style="margin-top:14px;">Who uses this report <button class="btn sm ghost" id="wmhUsageBtn">Show</button></div><div id="wmhUsage"></div>');
+    wmhLog('open', people);
+    const ub = document.getElementById('wmhUsageBtn');
+    if(ub) ub.onclick = ()=>{ ub.textContent = 'Refresh'; showWmhUsage(); };
     const btn = document.getElementById('wmhDownloadBtn');
     if(btn) btn.onclick = async ()=>{
       btn.disabled = true; const label = btn.textContent; btn.textContent = 'Preparing…';
@@ -4416,7 +4519,9 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
         const now = new Date();
         const who = currentAdminAccount ? currentAdminAccount.name : 'User';
         const bytes = f.writeWmhXlsx(sheets, {generatedBy: who, generatedAt: now.toLocaleString('en-IN')});
-        saveBytes(wmhFileName(who, now), bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        const fileName = wmhFileName(who, now);
+        saveBytes(fileName, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        wmhLog('download', people, fileName);
       }catch(e){ alert('Could not make the register: '+((e && e.message) || e)); }
       btn.disabled = false; btn.textContent = label;
     };
@@ -4425,15 +4530,15 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     const body = document.getElementById('adminBody');
     // reporting managers: only the WMH attendance register, for their own team
     const isMgrReports = !!(currentAdminAccount && currentAdminAccount.role==='manager');
-    const subtabs = isMgrReports ? ['wmh'] : ['payroll','attendance','leave','lateness','overtime','tasks','staff','statutory','audit','wmh'];
+    const subtabs = isMgrReports ? ['wmh'] : ['payroll','attendance','leave','lateness','overtime','tasks','staff','statutory','audit','wmh','logins'];
     if(!subtabs.includes(reportsSubTab)) reportsSubTab = subtabs[0];
-    const subLabels = {wmh:'WMH attendance register', payroll:'Payroll register', attendance:'Attendance summary', leave:'Leave & permission', lateness:'Lateness trend', overtime:'Overtime', tasks:'Task completion', staff:'Staff master', statutory:'Statutory (PF/ESI/PT)', audit:'Audit trail'};
+    const subLabels = {logins:'Login & usage', wmh:'WMH attendance register', payroll:'Payroll register', attendance:'Attendance summary', leave:'Leave & permission', lateness:'Lateness trend', overtime:'Overtime', tasks:'Task completion', staff:'Staff master', statutory:'Statutory (PF/ESI/PT)', audit:'Audit trail'};
     body.innerHTML = ''+
       (adminUnitFilter!=='ALL' ? '<div class="badge teal" style="margin-bottom:12px;">Scoped to '+unitName(adminUnitFilter)+'</div>' : '')+
       '<div class="tabs">'+ subtabs.map(t=>'<button data-rsubtab="'+t+'" class="'+(reportsSubTab===t?'active':'')+'">'+subLabels[t]+'</button>').join('') +'</div>'+
       '<div id="reportsBody"></div>';
     body.querySelectorAll('[data-rsubtab]').forEach(b=> b.onclick = ()=>{ reportsSubTab=b.dataset.rsubtab; renderAdminReports(); });
-    ({wmh:renderReportWmh, payroll:renderReportPayroll, attendance:renderReportAttendance, leave:renderReportLeave, lateness:renderReportLateness, overtime:renderReportOvertime, tasks:renderReportTasks, staff:renderReportStaff, statutory:renderReportStatutory, audit:renderReportAudit})[reportsSubTab]();
+    ({logins:renderReportLogins, wmh:renderReportWmh, payroll:renderReportPayroll, attendance:renderReportAttendance, leave:renderReportLeave, lateness:renderReportLateness, overtime:renderReportOvertime, tasks:renderReportTasks, staff:renderReportStaff, statutory:renderReportStatutory, audit:renderReportAudit})[reportsSubTab]();
   }
 
   function renderReportPayroll(){
