@@ -281,6 +281,13 @@
       "when": 1789865849547,
       "tag": "0039_hr_personal_stamps",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1789865850547,
+      "tag": "0040_hr_report_usage",
+      "breakpoints": true
     }
   ]
 }

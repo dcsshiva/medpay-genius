@@ -798,6 +798,22 @@ export function createStore() {
       files: Array.isArray(r.files) ? r.files : [],
     }));
   }
+  /** records one use of a report (administrators and reporting managers, as themselves — RLS); never blocks the screen */
+  async function logReportUse(u: { report: string; action: 'open' | 'download'; userName: string; role: string; cycleKey: string; scope: string; staffCount: number; fileName?: string }) {
+    try {
+      await (db as any).from('hr_report_usage').insert({
+        report: u.report, action: u.action, user_name: u.userName || null, role: u.role || null, cycle_key: u.cycleKey || null,
+        scope: u.scope || null, staff_count: u.staffCount ?? null, file_name: u.fileName || null,
+      });
+    } catch { /* before migration 0040, or offline: the report still works */ }
+  }
+  /** who used a report (administrators only — RLS), newest first */
+  async function reportUsage(report: string) {
+    const rows = await fetchAll(() => (db as any).from('hr_report_usage').select('action, user_email, user_name, role, cycle_key, scope, staff_count, file_name, used_at')
+      .eq('report', report).order('used_at', { ascending: false })).catch(() => []);
+    return rows.map((r: any) => ({ action: r.action, email: r.user_email, name: r.user_name || r.user_email, role: r.role || '', cycleKey: r.cycle_key || '',
+      scope: r.scope || '', staffCount: r.staff_count, fileName: r.file_name || '', at: r.used_at }));
+  }
   /** send a notification to staff (administrators: anyone; reporting managers: their own team — RLS) */
   async function sendNotifications(list: { empNo: string; title: string; message: string; steps: string[]; createdBy: string }[]) {
     const rows = list.map(n => ({
@@ -846,7 +862,7 @@ export function createStore() {
 
   return {
     data, clear, prepare, forgetPersonal, loadAll, loadCycleRows, loadSettings, refreshLive, sync, tempId, hasPendingChanges,
-    finalizeCycle, reopenCycle, loadTrends, rosterMeta, applyRosterPlan, setAttendanceDay, cycleFinalized, logImport, importLog, setWeeklyOff, removeWeeklyOff, loadNotifications, updateNotification, notificationFile, sendNotifications, addCompOff, removeCompOff, get who() { return who; },
+    finalizeCycle, reopenCycle, loadTrends, rosterMeta, applyRosterPlan, setAttendanceDay, cycleFinalized, logImport, importLog, setWeeklyOff, removeWeeklyOff, loadNotifications, logReportUse, reportUsage, updateNotification, notificationFile, sendNotifications, addCompOff, removeCompOff, get who() { return who; },
   };
 }
 

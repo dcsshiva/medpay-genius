@@ -4375,6 +4375,31 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
     (note ? '<div class="footnote">'+note+'</div>' : '');
   }
   let reportsSubTab = 'payroll';
+  /* usage record (migration 0040): an open is recorded once per app session per pay cycle and scope; every download is recorded */
+  const wmhOpenLogged = new Set();
+  function wmhLog(action, people, fileName){
+    if(!env.logReportUse || !currentAdminAccount) return;
+    const isMgr = currentAdminAccount.role==='manager';
+    const scope = isMgr ? 'own team' : (adminUnitFilter==='ALL' ? 'all units' : unitName(adminUnitFilter));
+    if(action==='open'){ const k = env.cycle.key+'|'+scope; if(wmhOpenLogged.has(k)) return; wmhOpenLogged.add(k); }
+    env.logReportUse({report:'wmh', action, userName: currentAdminAccount.name, role: currentAdminAccount.role, cycleKey: env.cycle.key, scope, staffCount: people.length, fileName});
+  }
+  async function showWmhUsage(){
+    const box = document.getElementById('wmhUsage'); if(!box) return;
+    box.innerHTML = '<div class="hint">Loading…</div>';
+    const rows = await env.reportUsage('wmh');
+    const by = new Map();
+    rows.forEach(r=>{ const u = by.get(r.email) || {name:r.name, role:r.role, opens:0, downloads:0, last:r.at}; if(r.action==='download') u.downloads++; else u.opens++; by.set(r.email, u); });
+    const when = (iso)=> new Date(iso).toLocaleString('en-IN', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'});
+    box.innerHTML = !rows.length ? '<div class="note">Nobody has opened this report yet.</div>' :
+      '<div class="hint" style="margin-bottom:6px;">'+by.size+' people &middot; '+rows.filter(r=>r.action==='open').length+' opens &middot; '+rows.filter(r=>r.action==='download').length+' downloads</div>'+
+      '<div class="tbl-scroll"><table class="narrow"><thead><tr><th>Name</th><th>Role</th><th>Opened</th><th>Downloaded</th><th>Last used</th></tr></thead><tbody>'+
+      [...by.values()].map(u=>'<tr><td>'+escapeHTML(u.name)+'</td><td>'+escapeHTML(u.role==='manager'?'Reporting manager':'Administrator')+'</td><td class="mono">'+u.opens+'</td><td class="mono">'+u.downloads+'</td><td>'+escapeHTML(when(u.last))+'</td></tr>').join('')+
+      '</tbody></table></div>'+
+      '<details style="margin-top:6px;"><summary class="hint" style="cursor:pointer;">Every use ('+rows.length+')</summary><div class="tbl-scroll"><table class="narrow"><thead><tr><th>When</th><th>Name</th><th>Action</th><th>Scope</th><th>Staff</th><th>File</th></tr></thead><tbody>'+
+      rows.map(r=>'<tr><td>'+escapeHTML(when(r.at))+'</td><td>'+escapeHTML(r.name)+'</td><td>'+(r.action==='download'?'Downloaded':'Opened')+'</td><td>'+escapeHTML(r.scope)+'</td><td class="mono">'+(r.staffCount==null?'':r.staffCount)+'</td><td>'+escapeHTML(r.fileName)+'</td></tr>').join('')+
+      '</tbody></table></div></details>';
+  }
   /* staff in the WMH register: administrators — everyone in the unit filter; reporting managers — their own team */
   function wmhPeople(){
     const isMgr = !!(currentAdminAccount && currentAdminAccount.role==='manager');
@@ -4407,7 +4432,11 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
       : '<div class="note">'+(isMgr ? 'No staff report to you yet.' : 'No staff in this selection.')+'</div>')+
       '<div class="footnote">Codes: '+WMH_CODES.map(c=>'<b>'+escapeHTML(c[0])+'</b> '+escapeHTML(c[1])).join(' &middot; ')+' &middot; blank = not imported yet, after today, or before joining. '+
         'The totals are the register\'s own formulas (Days Worked, NH, OFF, CL, LOP, Payable, Calendar days). Late-arrival loss of pay and double-shift extra pay are in the remarks.'+
-        (isMgr ? ' You see the staff who report to you.' : ' Use the unit filter at the top to make the file for one unit.')+'</div>';
+        (isMgr ? ' You see the staff who report to you.' : ' Use the unit filter at the top to make the file for one unit.')+'</div>'+
+      (isMgr ? '' : '<div class="section-title" style="margin-top:14px;">Who uses this report <button class="btn sm ghost" id="wmhUsageBtn">Show</button></div><div id="wmhUsage"></div>');
+    wmhLog('open', people);
+    const ub = document.getElementById('wmhUsageBtn');
+    if(ub) ub.onclick = ()=>{ ub.textContent = 'Refresh'; showWmhUsage(); };
     const btn = document.getElementById('wmhDownloadBtn');
     if(btn) btn.onclick = async ()=>{
       btn.disabled = true; const label = btn.textContent; btn.textContent = 'Preparing…';
@@ -4416,7 +4445,9 @@ export function mountHrms(root: HTMLElement, env: HrEnv): HrController {
         const now = new Date();
         const who = currentAdminAccount ? currentAdminAccount.name : 'User';
         const bytes = f.writeWmhXlsx(sheets, {generatedBy: who, generatedAt: now.toLocaleString('en-IN')});
-        saveBytes(wmhFileName(who, now), bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        const fileName = wmhFileName(who, now);
+        saveBytes(fileName, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        wmhLog('download', people, fileName);
       }catch(e){ alert('Could not make the register: '+((e && e.message) || e)); }
       btn.disabled = false; btn.textContent = label;
     };
